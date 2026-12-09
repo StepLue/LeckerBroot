@@ -7,7 +7,12 @@ public readonly record struct ValueRange(double Min, double Max)
     public bool Contains(double value) => value >= Min - 0.0001 && value <= Max + 0.0001;
 }
 
-/// <summary>Richtwerte aus der Planung (Präsentation „LeckerBroot“).</summary>
+/// <summary>
+/// Richtwerte, abgeglichen mit Fachquellen außerhalb der Hobbybäckerei (Stand 12/2026):
+/// ADB Lochham (BROTpro 03/2024), GMF/Verband der Mühlen „Lernfeld Vorteige“, IREKS Backakademie
+/// (brot+backwaren, nach Brandt &amp; Gänzle 2006), Europa-Lehrmittel „Arbeitsheft Produktion“,
+/// Leitsätze für Brot und Kleingebäck.
+/// </summary>
 public static class Guidelines
 {
     /// <summary>
@@ -27,29 +32,35 @@ public static class Guidelines
     }
 
     /// <summary>
-    /// Versäuerung in % vom Gesamtmehl. Abgeglichen mit der eigenen Tabelle und der Versäuerungstabelle
-    /// der Bäckerei backdorf (umgerechnet aufs Gesamtmehl).
+    /// Versäuerung in % vom Gesamtmehl. Abgeleitet aus dem Anteil des Roggenmehls, der fachlich
+    /// versäuert wird (mittlere Säuerung, siehe <see cref="MinRyeAcidificationPercent"/>), umgerechnet
+    /// auf den typischen Roggenanteil der Brotart. Beispiel IREKS: Roggenmischbrot 70/30 → 36 % vom Gesamtmehl.
     /// </summary>
     public static ValueRange Acidification(BreadType type) => type switch
     {
-        BreadType.Roggenbrot => new ValueRange(30, 45),
-        BreadType.Roggenmischbrot => new ValueRange(28, 40),
-        BreadType.Mischbrot => new ValueRange(25, 30),
-        BreadType.Weizenmischbrot => new ValueRange(18, 25),
-        BreadType.Weizenbrot => new ValueRange(10, 25),
-        _ => new ValueRange(10, 45),
+        BreadType.Roggenbrot => new ValueRange(35, 50),
+        BreadType.Roggenmischbrot => new ValueRange(30, 42),
+        BreadType.Mischbrot => new ValueRange(27, 33),
+        BreadType.Weizenmischbrot => new ValueRange(15, 28),
+        BreadType.Weizenbrot => new ValueRange(10, 20),
+        _ => new ValueRange(10, 50),
     };
 
-    // Roggenanteil → mindestens zu versäuernder Anteil des Roggenmehls (Tabelle backdorf, einstufige Führung).
+    // Roggenanteil → zu versäuernder Anteil des Roggenmehls (mittlere Säuerung).
+    // Fachlich: Roggenbrot ca. 40 %, Roggenmischbrot ca. 50 % (IREKS nach Brandt & Gänzle), je weniger Roggen,
+    // desto größer der versäuerte Anteil (Weizenmischbrote bis 100 %).
     private static readonly (double RyeShare, double MinPercentOfRye)[] RyeAcidCurve =
     {
-        (0.10, 100), (0.20, 90), (0.30, 75), (0.40, 60), (0.60, 50), (0.70, 40), (0.80, 35), (1.00, 35),
+        (0.10, 100), (0.20, 90), (0.30, 80), (0.40, 70), (0.50, 60), (0.60, 55), (0.70, 50), (0.80, 45), (0.90, 42), (1.00, 40),
     };
 
+    /// <summary>Spielraum nach unten bei modernen, enzymarmen Roggenmehlen (Prozentpunkte vom Roggen).</summary>
+    public const double RyeAcidTolerance = 5;
+
     /// <summary>
-    /// Wie viel Prozent des Roggenmehls mindestens im Sauerteig stecken sollten, damit genug Säure
+    /// Wie viel Prozent des Roggenmehls im Sauerteig stecken sollten, damit genug Säure
     /// die roggeneigenen Enzyme (Amylase) hemmt. Je weniger Roggen im Brot, desto größer der Anteil.
-    /// Kurze, warme Führungen (Berliner Kurzsauer) bilden wenig Säure und brauchen mehr (50–70 %).
+    /// Kurze, warme Führungen (Berliner Kurzsauer) bilden wenig Säure und brauchen 50–70 % (ADB).
     /// </summary>
     public static double MinRyeAcidificationPercent(double ryeShare, bool shortWarmMethod = false)
     {
@@ -68,15 +79,42 @@ public static class Guidelines
         return shortWarmMethod ? Math.Max(v, 50) : v;
     }
 
-    /// <summary>Übliche Teigausbeute.</summary>
-    public static ValueRange Ta(BreadType type) => type switch
+    /// <summary>Vollkorn oder Schrot (am Mehltyp oder Namen erkannt).</summary>
+    public static bool IsWholeGrain(Ingredient i)
     {
-        BreadType.Roggenbrot => new ValueRange(175, 185),
-        BreadType.Roggenmischbrot => new ValueRange(170, 180),
-        BreadType.Mischbrot => new ValueRange(168, 175),
-        BreadType.Weizenmischbrot => new ValueRange(165, 175),
-        BreadType.Weizenbrot => new ValueRange(160, 172),
-        _ => new ValueRange(160, 185),
+        var text = (i.FlourType + " " + i.Name).ToLowerInvariant();
+        return text.Contains("voll") || text.Contains("schrot");
+    }
+
+    /// <summary>
+    /// Übliche Teigausbeute für helle Handelsmehle (Europa-Lehrmittel: Roggenbrot 175–178,
+    /// Roggenmischbrot 172–176, Weizenmischbrot 166–170). Vollkorn und Schrot binden mehr Wasser:
+    /// der Bereich verschiebt sich anteilig um bis zu 10 Punkte nach oben.
+    /// </summary>
+    public static ValueRange Ta(BreadType type, double wholeGrainShare = 0)
+    {
+        var r = type switch
+        {
+            BreadType.Roggenbrot => new ValueRange(175, 180),
+            BreadType.Roggenmischbrot => new ValueRange(172, 176),
+            BreadType.Mischbrot => new ValueRange(169, 174),
+            BreadType.Weizenmischbrot => new ValueRange(166, 170),
+            BreadType.Weizenbrot => new ValueRange(160, 168),
+            _ => new ValueRange(160, 180),
+        };
+        var shift = Math.Round(10 * Math.Clamp(wholeGrainShare, 0, 1));
+        return new ValueRange(r.Min + shift, r.Max + shift);
+    }
+
+    /// <summary>Säuregrad im fertigen Brot (IREKS-Kompendium) – Orientierung für den Geschmack.</summary>
+    public static ValueRange BreadAcidityDegree(BreadType type) => type switch
+    {
+        BreadType.Roggenbrot => new ValueRange(8, 10),
+        BreadType.Roggenmischbrot => new ValueRange(7, 9),
+        BreadType.Mischbrot => new ValueRange(6.5, 8.5),
+        BreadType.Weizenmischbrot => new ValueRange(6, 8),
+        BreadType.Weizenbrot => new ValueRange(4, 6),
+        _ => new ValueRange(4, 10),
     };
 
     /// <summary>
@@ -93,10 +131,14 @@ public static class Guidelines
         _ => 500,
     };
 
-    public static readonly ValueRange SaltPercent = new(1.5, 2.5);
-    public static readonly ValueRange SaltPercentTypical = new(1.8, 2.2);
+    public static readonly ValueRange SaltPercent = new(1.6, 2.3);
+    public static readonly ValueRange SaltPercentTypical = new(1.8, 2.0);
 
-    /// <summary>Ab diesem Roggenanteil braucht der Teig Säure.</summary>
+    /// <summary>
+    /// Ab diesem Roggenanteil gilt Säuerung laut Fachliteratur als nötig. IREKS weist darauf hin,
+    /// dass sich auch reine Roggenteige ohne Säure lockern lassen (Brühstück, Enzymsteuerung) –
+    /// die App bleibt bei der klassischen Regel.
+    /// </summary>
     public const double RyeNeedsSourdough = 0.20;
 }
 

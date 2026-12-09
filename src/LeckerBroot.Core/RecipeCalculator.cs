@@ -10,6 +10,10 @@ public class RecipeAnalysis
     public double TotalDough { get; set; }
     public double SourdoughFlour { get; set; }
 
+    /// <summary>Mehl aus Vollkorn oder Schrot.</summary>
+    public double WholeGrainFlour { get; set; }
+    public double WholeGrainShare => TotalFlour > 0 ? WholeGrainFlour / TotalFlour : 0;
+
     /// <summary>Roggenmehl, das in Sauerteigstufen steckt.</summary>
     public double SourRyeFlour { get; set; }
     public double Salt { get; set; }
@@ -63,6 +67,7 @@ public static class RecipeCalculator
                 var water = g * ing.WaterFraction;
                 a.TotalFlour += flour;
                 if (ing.Grain == Grain.Roggen) a.RyeFlour += flour;
+                if (ing.Kind == IngredientKind.Mehl && Guidelines.IsWholeGrain(ing)) a.WholeGrainFlour += flour;
                 if (stage.Type == StageType.Sauerteig)
                 {
                     a.SourdoughFlour += flour;
@@ -86,7 +91,7 @@ public static class RecipeCalculator
         }
 
         if (!Guidelines.SaltPercent.Contains(a.SaltPercent))
-            a.Warnings.Add($"Salz liegt bei {Fmt.P(a.SaltPercent)} – üblich sind 1,8–2,2 % vom Mehl.");
+            a.Warnings.Add($"Salz liegt bei {Fmt.P(a.SaltPercent)} – üblich sind 1,8–2 % vom Mehl.");
 
         var hasSour = a.SourdoughFlour > 0;
         if (a.RyeShare > Guidelines.RyeNeedsSourdough && !hasSour)
@@ -103,13 +108,13 @@ public static class RecipeCalculator
         if (hasSour && a.RyeShare > 0.05)
         {
             var minRye = Guidelines.MinRyeAcidificationPercent(a.RyeShare);
-            if (a.RyeAcidificationPercent < minRye - 0.5)
-                a.Warnings.Add($"Vom Roggenmehl sind nur {Fmt.P(a.RyeAcidificationPercent)} versäuert – bei {Fmt.P(a.RyeShare * 100)} Roggenanteil sollten es mind. ca. {Fmt.P(Math.Round(minRye))} sein, damit die Säure die Enzyme hemmt.");
+            if (a.RyeAcidificationPercent < minRye - Guidelines.RyeAcidTolerance - 0.5)
+                a.Warnings.Add($"Vom Roggenmehl sind nur {Fmt.P(a.RyeAcidificationPercent)} versäuert – bei {Fmt.P(a.RyeShare * 100)} Roggenanteil sind fachlich ca. {Fmt.P(Math.Round(minRye))} üblich (mittlere Säuerung), damit die Säure die Enzyme hemmt.");
         }
 
-        var ta = Guidelines.Ta(type);
+        var ta = Guidelines.Ta(type, a.WholeGrainShare);
         if (!ta.Contains(a.Ta))
-            a.Warnings.Add($"TA {Fmt.N(a.Ta)} – üblich für {Names.Of(type)}: {Fmt.N(ta.Min)}–{Fmt.N(ta.Max)}.");
+            a.Warnings.Add($"TA {Fmt.N(a.Ta)} – üblich für {Names.Of(type)}{(a.WholeGrainShare > 0.05 ? $" mit {Fmt.P(Math.Round(a.WholeGrainShare * 100))} Vollkorn/Schrot" : "")}: {Fmt.N(ta.Min)}–{Fmt.N(ta.Max)}.");
 
         foreach (var stage in recipe.Stages)
             foreach (var si in stage.Ingredients)

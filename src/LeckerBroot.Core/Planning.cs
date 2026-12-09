@@ -61,13 +61,27 @@ public static class Planning
 {
     // ---------- Temperaturen ----------
 
-    /// <summary>Zielteigtemperatur: Weizen 24–26 °C, Roggen/Roggenmisch 27–30 °C.</summary>
+    /// <summary>
+    /// Zielteigtemperatur nach Europa-Lehrmittel: Roggenbrot 28–30 °C, Roggenmischbrot 26–28 °C,
+    /// Weizenmischbrot 24–26 °C; Weizen 22–24 °C (max. 26 °C). IREKS: ab 28 °C bei Mischbroten riskant.
+    /// </summary>
     public static double DefaultTargetDoughTemp(BreadType bt) => bt switch
     {
-        BreadType.Roggenbrot or BreadType.Roggenmischbrot => 28,
-        BreadType.Mischbrot => 27,
-        BreadType.Weizenmischbrot => 26,
-        _ => 25,
+        BreadType.Roggenbrot => 29,
+        BreadType.Roggenmischbrot => 27,
+        BreadType.Mischbrot => 26,
+        BreadType.Weizenmischbrot => 25,
+        _ => 24,
+    };
+
+    public static ValueRange TargetDoughTempRange(BreadType bt) => bt switch
+    {
+        BreadType.Roggenbrot => new ValueRange(28, 30),
+        BreadType.Roggenmischbrot => new ValueRange(26, 28),
+        BreadType.Mischbrot => new ValueRange(25, 27),
+        BreadType.Weizenmischbrot => new ValueRange(24, 26),
+        BreadType.Weizenbrot => new ValueRange(22, 26),
+        _ => new ValueRange(22, 30),
     };
 
     /// <summary>Erwärmung durch die Knetmaschine: Roggen wird nur gemischt, Weizen ausgeknetet.</summary>
@@ -78,12 +92,54 @@ public static class Planning
         _ => 4,
     };
 
+    // Spezifische Wärmekapazität in kJ/(kg·K): Wasser 4,19, Mehl ca. 1,6 (Literatur 1,5–1,8).
+    public const double HeatCapacityWater = 4.19;
+    public const double HeatCapacityDry = 1.6;
+
+    private static double HeatCapacity(StageIngredient si)
+    {
+        var g = Math.Max(0, si.Grams);
+        var ing = si.Ingredient;
+        if (ing.Kind == IngredientKind.Fluessigkeit) return g * HeatCapacityWater;
+        var water = Math.Clamp(ing.WaterFraction, 0, 1);
+        return g * (water * HeatCapacityWater + (1 - water) * HeatCapacityDry);
+    }
+
     /// <summary>
-    /// Schüttwassertemperatur nach Faustregel:
-    /// ohne Vorteig 2 × Teigtemp. − Mehltemp., mit Vor-/Sauerteig 3 × Teigtemp. − Mehltemp. − Vorteigtemp.,
-    /// jeweils abzüglich der Knet-Erwärmung.
+    /// Schüttwassertemperatur als Mischrechnung: Alle Teile des Hauptteigs geben ihre Wärme ab
+    /// (Masse × Wärmekapazität × Temperatur): Mehl und trockene Zutaten mit Mehltemperatur, alle Vorstufen
+    /// mit ihrer Temperatur, das Wasser des Hauptteigs ist die Unbekannte. Die Knet-Erwärmung wird abgezogen.
+    /// Genauer als die Bäcker-Faustregel (2× bzw. 3× Teigtemperatur), die Mehl und Wasser gleich gewichtet
+    /// und bei weichen Roggenteigen 4–5 °C zu warm rechnet. Null, wenn der Hauptteig kein Wasser hat.
     /// </summary>
-    public static double WaterTemperature(TemperaturePlan t, bool hasPreDough)
+    public static double? WaterTemperature(IEnumerable<Stage> stages, TemperaturePlan t)
+    {
+        double known = 0, knownTemp = 0, water = 0;
+        foreach (var stage in stages)
+        {
+            var main = stage.Type == StageType.Hauptteig;
+            var temp = main ? t.FlourC : t.PreDoughC;
+            foreach (var si in stage.Ingredients)
+            {
+                var c = HeatCapacity(si);
+                if (c <= 0) continue;
+                if (main && si.Ingredient.Kind == IngredientKind.Fluessigkeit)
+                {
+                    water += c;
+                    continue;
+                }
+                known += c;
+                knownTemp += c * temp;
+            }
+        }
+        if (water <= 0) return null;
+        var target = t.TargetDoughC - t.KneadWarmingC;
+        var w = ((known + water) * target - knownTemp) / water;
+        return Math.Round(w, 0);
+    }
+
+    /// <summary>Bäcker-Faustregel zum Vergleich (2× bzw. 3× Teigtemperatur).</summary>
+    public static double WaterTemperatureRule(TemperaturePlan t, bool hasPreDough)
     {
         var w = hasPreDough
             ? 3 * t.TargetDoughC - t.FlourC - t.PreDoughC - t.KneadWarmingC
@@ -93,10 +149,30 @@ public static class Planning
 
     public static string? WaterTemperatureWarning(double water) => water switch
     {
-        > 45 => "Über ca. 40–45 °C leiden Hefen und Sauerteigbakterien. Lieber Mehl und Vorstufen wärmer stellen oder die Teigtemperatur senken.",
+        > 40 => "Über ca. 40 °C leiden Hefen und Sauerteigbakterien, wenn das Wasser direkt auf den Sauerteig trifft. Erst mit dem Mehl mischen, oder Mehl und Vorstufen wärmer stellen.",
         < 2 => "Unter 2 °C geht nicht – Eiswasser nehmen oder Mehl kühler lagern.",
         _ => null,
     };
+
+    // Hefe in % vom Poolish-Mehl → Reifezeit bei ca. 20–22 °C (Faustwert).
+    private static readonly (double Yeast, double Hours)[] PoolishTimes =
+    {
+        (0.1, 16), (0.2, 13), (0.3, 11), (0.5, 8), (1.0, 4), (2.0, 2),
+    };
+
+    /// <summary>Faustwert Reifezeit eines Poolish (TA 200, ca. 20–22 °C) nach Hefemenge.</summary>
+    public static double PoolishHours(double yeastPercent)
+    {
+        var y = Math.Clamp(yeastPercent, PoolishTimes[0].Yeast, PoolishTimes[^1].Yeast);
+        for (var i = 0; i < PoolishTimes.Length - 1; i++)
+        {
+            var (y1, h1) = PoolishTimes[i];
+            var (y2, h2) = PoolishTimes[i + 1];
+            if (y >= y1 && y <= y2)
+                return Math.Round((h1 + (h2 - h1) * (y - y1) / (y2 - y1)) * 2) / 2;
+        }
+        return PoolishTimes[^1].Hours;
+    }
 
     // ---------- Ablauf ----------
 
@@ -117,6 +193,7 @@ public static class Planning
     public static List<ProcessStep> DefaultProcess(BreadType bt, bool autolyse, bool yeastOnlyOrStrong = false)
     {
         var rye = IsRye(bt);
+        var pureRye = bt == BreadType.Roggenbrot;
         var list = new List<ProcessStep>();
         if (autolyse && !rye)
             list.Add(new ProcessStep { Name = "Autolyse", Kind = ProcessKind.Autolyse, Minutes = 45, Note = "Mehl + Wasser des Hauptteigs verquellen lassen" });
@@ -124,11 +201,13 @@ public static class Planning
             ? new ProcessStep { Name = "Mischen", Kind = ProcessKind.Kneten, Minutes = 8, Note = "5–8 min langsam mischen, nicht auskneten" }
             : new ProcessStep { Name = "Kneten", Kind = ProcessKind.Kneten, Minutes = 12, Note = "langsam mischen, dann schnell bis zum Glutenfenster" });
         list.Add(rye
-            ? new ProcessStep { Name = "Teigruhe", Kind = ProcessKind.Stockgare, Minutes = 30, Note = "20–45 min" }
+            ? (pureRye
+                ? new ProcessStep { Name = "Teigruhe", Kind = ProcessKind.Stockgare, Minutes = 10, Note = "0–10 min, Roggenteig gleich aufarbeiten" }
+                : new ProcessStep { Name = "Teigruhe", Kind = ProcessKind.Stockgare, Minutes = 15, Note = "10–20 min" })
             : new ProcessStep { Name = "Stockgare", Kind = ProcessKind.Stockgare, Minutes = yeastOnlyOrStrong ? 60 : 120, Note = "mit 2–3× Dehnen & Falten" });
         list.Add(new ProcessStep { Name = "Formen", Kind = ProcessKind.Formen, Minutes = 10, Note = "rund- oder langwirken, ins Gärkörbchen" });
         list.Add(rye
-            ? new ProcessStep { Name = "Stückgare", Kind = ProcessKind.Stueckgare, Minutes = 60, Note = "45–75 min, bis sich Risse zeigen" }
+            ? new ProcessStep { Name = "Stückgare", Kind = ProcessKind.Stueckgare, Minutes = 60, Note = "50–75 min, bis sich Risse zeigen" }
             : new ProcessStep { Name = "Stückgare", Kind = ProcessKind.Stueckgare, Minutes = 75, Note = "45–90 min, Fingerprobe" });
         list.Add(rye
             ? new ProcessStep { Name = "Auskühlen", Kind = ProcessKind.Auskuehlen, Minutes = 12 * 60, Note = "Roggen erst nach 12–24 h anschneiden" }
@@ -228,7 +307,6 @@ public static class Planning
 
         // Ablauf vor dem Backen rückwärts
         var before = recipe.Process.Where(x => x.Kind != ProcessKind.Auskuehlen).ToList();
-        var hasPre = recipe.Stages.Any(x => x.Type != StageType.Hauptteig);
         var t = bakeStart;
         ScheduleItem? firstMainItem = null;
         for (var idx = before.Count - 1; idx >= 0; idx--)
@@ -238,7 +316,8 @@ public static class Planning
             var detail = step.Note;
             if (step.Kind == ProcessKind.Kneten && temps != null)
             {
-                detail = $"Schüttwasser ca. {Fmt.N(WaterTemperature(temps, hasPre))} °C, Teigtemperatur {Fmt.N(temps.TargetDoughC)} °C" +
+                var wt = WaterTemperature(recipe.Stages, temps);
+                detail = (wt is double wv ? $"Schüttwasser ca. {Fmt.N(wv)} °C, " : "") + $"Teigtemperatur {Fmt.N(temps.TargetDoughC)} °C" +
                          (string.IsNullOrWhiteSpace(step.Note) ? "" : " · " + step.Note);
             }
             var item = new ScheduleItem { Start = start, End = t, Title = step.Name, Detail = detail, Kind = ScheduleKind.Hauptteig };

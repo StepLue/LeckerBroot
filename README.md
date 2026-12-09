@@ -12,7 +12,7 @@ src/LeckerBroot.Core/            Rechenlogik – unabhängig von der Oberfläche
     Guidelines.cs                Richtwerte (Brotart, Versäuerung, TA, Salz) + deutsche Namen
     RecipeCalculator.cs          Kennzahlen: Gesamtmehl, TA, Versäuerung, Bäcker-%, Hinweise
     RecipeDesigner.cs            Rezept-Assistent Schritte 1–6 → Grammangaben je Stufe
-    SourdoughGuide.cs            Führungsvorlagen, Geschmackstendenz mild↔kräftig, Reifezeit-Faustwert
+    SourdoughGuide.cs            Fachvorlagen der Führungen, Geschmacksanzeige, Reifezeit-Faustwert
     SeedData.cs                  Startzutaten + Beispielrezept
 src/LeckerBroot.App/             Oberfläche
     Pages/                       Start, Rezepte, Rezeptansicht, Bearbeiten, Assistent, Zutaten, Sicherung
@@ -49,8 +49,29 @@ Beim ersten Start legt die App die Grundzutaten und das Beispielrezept „Roggen
 - Wasser im Quellstück zählt nicht zur TA, Wasser im Brühstück schon.
 - Zweiter Sauerteig (optional, z. B. Weizensauerteig): eigene Versäuerung in % vom Gesamtmehl; die Gesamtversäuerung ist die Summe beider.
 - Mehrstufige Sauerteige: Anteile beziehen sich auf das gesamte Sauerteigmehl, das Anstellgut kommt in die erste Stufe.
-- Geschmacksprofil auf zwei Achsen: Säuremenge = Σ Versäuerung × Getreidefaktor (Roggen 1, Dinkel 0,7, Weizen 0,6) × Mehltyp-Faktor (Typ 405 = 0,8 … Vollkorn 1,2) × Reife; Charakter (mild ↔ herb) aus Temperatur, TA, Anstellgut, Zeit, gewichtet nach Säureanteil. Schätzwerte.
-- Reifezeit-Faustwert (nur 18–30 °C): Stunden bei 25 °C aus der Anstellgut-Menge, je 10 °C wärmer etwa halbe Zeit.
+- Geschmack wird nur **angezeigt**, nicht eingestellt (ganzes Brot inkl. Hauptteigmehle):
+  Säure = Σ Versäuerung × Getreidefaktor (Roggen 1, Dinkel 0,7, Weizen 0,6) × Mehltyp (Typ 405 = 0,8 … Vollkorn 1,2) × Reife,
+  geteilt durch die Pufferwirkung aller Mehle (Mehltyp²) – Vollkorn bildet mehr Säure, schmeckt aber milder (ADB).
+  Säurecharakter aus Temperatur (55 %), TA (25 %), Standzeit (20 %), Salz im Sauer macht milder. Mehlaroma aus Roggen-,
+  Vollkorn- und Dunkelanteil. „Was wäre, wenn …“-Hinweise rechnen Änderungen nur durch. Schätzwerte.
+- Reifezeit-Faustwert (nur 18–30 °C): Stunden bei 25 °C aus dem Anstellgut je Stufe, fester und salzig langsamer,
+  je 10 °C wärmer etwa halbe Zeit.
+- Schüttwasser: Mischrechnung Σ Masse × Wärmekapazität × Temperatur (Wasser 4,19, Mehl 1,6 kJ/kg·K) aller Teile,
+  minus Knet-Erwärmung. Die Faustregel 2×/3× Teigtemperatur wird nur zum Vergleich angezeigt.
+
+## Fachliche Grundlage (Stand 12/2026)
+
+Richtwerte abgeglichen mit Quellen außerhalb der Hobbybäckerei: ADB Lochham (BROTpro 03/2024), GMF/Verband der Mühlen
+„Lernfeld Vorteige“, IREKS Backakademie (brot+backwaren; Brandt & Gänzle 2006), Europa-Lehrmittel „Arbeitsheft Produktion“,
+Leitsätze für Brot und Kleingebäck; ergänzend Richemont/Pistor (Detmolder Dreistufen), Brümmer (Detmold).
+
+- Führungen: Detmolder Einstufen (TA 180–210, 25–30 °C, 15–24 h, Anstellgut 5/7/10 % mild/herzhaft/kräftig),
+  Berliner Kurzsauer (TA 190, 35 °C, 3–4 h, 20 %, 50–70 % des Roggens versäuern), Monheimer Salzsauer (TA 200, 2 % Salz, 18–24 h),
+  Dreistufen als Tagesführung (6/9/3 h) und Detmolder Dreistufen mit Grundsauer über Nacht (15–24 h).
+- Versäuerter Anteil des Roggens: Roggenbrot ca. 40 %, Roggenmischbrot ca. 50 %, Weizenmischbrote mehr (bis 100 %).
+- TA: Roggenbrot 175–180, Roggenmischbrot 172–176, Weizenmischbrot 166–170 (+ bis 10 bei Vollkorn/Schrot).
+- Teigtemperatur: Roggenbrot 28–30, Roggenmischbrot 26–28, Weizenmischbrot 24–26, Weizen 22–24 °C.
+- Brühstück 1 : 1 (55–60 °C, 3–6 h), Quellstück 1 : 1 kühl 14–18 h, Poolish ≥ 30 % des Mehls, 0,5–1 % Hefe.
 
 ## Phase 2a: Planung
 

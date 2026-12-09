@@ -2,8 +2,21 @@ using System.Globalization;
 
 namespace LeckerBroot.Core;
 
-/// <summary>Führungsart des Sauerteigs (Vorlage im Assistenten).</summary>
-public enum SourdoughMethod { Einstufig, FallendeTemperatur, BerlinerKurzsauer, DetmolderDreistufig, Eigene }
+/// <summary>Führungsart des Sauerteigs. Die Namen werden als Text gespeichert – nur anhängen, nicht umbenennen.</summary>
+public enum SourdoughMethod
+{
+    /// <summary>Detmolder Einstufenführung.</summary>
+    Einstufig,
+    /// <summary>Ältere Vorlage (fallende Temperatur), nur noch für bestehende Rezepte.</summary>
+    FallendeTemperatur,
+    BerlinerKurzsauer,
+    /// <summary>Detmolder Dreistufenführung mit Grundsauer über Nacht.</summary>
+    DetmolderDreistufig,
+    Eigene,
+    MonheimerSalzsauer,
+    /// <summary>Klassische Dreistufenführung als Tagesführung (Grundsauer 6–10 h).</summary>
+    Dreistufig,
+}
 
 /// <summary>Eine Sauerteigstufe. Der Anteil bezieht sich auf das gesamte Sauerteigmehl.</summary>
 public class SourStage
@@ -13,19 +26,22 @@ public class SourStage
     /// <summary>Anteil am gesamten Sauerteigmehl in %.</summary>
     public double SharePercent { get; set; } = 100;
 
-    public double Ta { get; set; } = 200;
+    public double Ta { get; set; } = 180;
 
     /// <summary>Temperatur in °C (bei fallender Führung: Starttemperatur).</summary>
-    public double TemperatureC { get; set; } = 25;
+    public double TemperatureC { get; set; } = 27;
 
     /// <summary>Zusatz zur Temperatur, z. B. „fallend auf Raumtemperatur“.</summary>
     public string TemperatureNote { get; set; } = "";
 
     /// <summary>Standzeit in Stunden.</summary>
-    public double Hours { get; set; } = 14;
+    public double Hours { get; set; } = 18;
 
-    /// <summary>Optionaler Text zur Dauer, z. B. „12–16 h“. Leer = aus Hours.</summary>
+    /// <summary>Optionaler Text zur Dauer, z. B. „15–24 h“. Leer = aus Hours.</summary>
     public string HoursNote { get; set; } = "";
+
+    /// <summary>Salz in % vom Mehl dieser Stufe (Monheimer Salzsauer: 2 %). Wird vom Hauptteig abgezogen.</summary>
+    public double SaltPercent { get; set; }
 
     public string DurationText => string.IsNullOrWhiteSpace(HoursNote) ? $"{Fmt.N(Hours)} h" : HoursNote;
 
@@ -36,73 +52,174 @@ public class SourStage
     public SourStage Copy() => (SourStage)MemberwiseClone();
 }
 
-/// <summary>Vorschlag aus dem Geschmacksregler.</summary>
-public readonly record struct FlavorSuggestion(double TemperatureC, double Ta, double StarterPercent, double Hours);
+/// <summary>Fachliche Werte einer Stufe: Bereich und Vorgabe.</summary>
+public record StageSpec(
+    string Name, double SharePercent,
+    ValueRange Ta, double DefaultTa,
+    ValueRange TemperatureC, double DefaultTemperatureC,
+    ValueRange Hours, double DefaultHours,
+    string Purpose, double SaltPercent = 0);
 
-/// <summary>Wissen zur Sauerteigführung: Vorlagen, Geschmackstendenz, Reifezeit-Faustwert.</summary>
+/// <summary>Eine Geschmacksvariante, die die Fachquelle selbst über einen Wert definiert.</summary>
+public record MethodVariant(string Label, double StarterPercent);
+
+/// <summary>Fachliche Vorlage einer Führung.</summary>
+public record MethodSpec(
+    SourdoughMethod Method,
+    string Description,
+    string Source,
+    IReadOnlyList<StageSpec> Stages,
+    ValueRange StarterPercent, double DefaultStarterPercent,
+    string StarterNote = "",
+    double MinRyeAcidPercent = 0,
+    IReadOnlyList<MethodVariant>? Variants = null);
+
+/// <summary>Wissen zur Sauerteigführung: Fachvorlagen, Reifezeit-Faustwert, Geschmacksanzeige.</summary>
 public static class SourdoughGuide
 {
     public static string Name(SourdoughMethod m) => m switch
     {
-        SourdoughMethod.Einstufig => "Einstufig",
-        SourdoughMethod.FallendeTemperatur => "Fallende Temp.",
-        SourdoughMethod.BerlinerKurzsauer => "Kurzsauer",
-        SourdoughMethod.DetmolderDreistufig => "3-stufig",
+        SourdoughMethod.Einstufig => "Detmolder Einstufen",
+        SourdoughMethod.BerlinerKurzsauer => "Berliner Kurzsauer",
+        SourdoughMethod.MonheimerSalzsauer => "Monheimer Salzsauer",
+        SourdoughMethod.Dreistufig => "Dreistufen (Tag)",
+        SourdoughMethod.DetmolderDreistufig => "Detmolder Dreistufen",
+        SourdoughMethod.FallendeTemperatur => "Fallende Temp. (alt)",
         _ => "Eigene",
     };
 
-    public static string Describe(SourdoughMethod m) => m switch
+    /// <summary>Die Führungen, die zur Auswahl angeboten werden.</summary>
+    public static readonly SourdoughMethod[] Offered =
     {
-        SourdoughMethod.Einstufig =>
-            "Einfach und ausgewogen. Über Nacht bei Raumtemperatur – die übliche Führung für zu Hause.",
+        SourdoughMethod.Einstufig, SourdoughMethod.BerlinerKurzsauer, SourdoughMethod.MonheimerSalzsauer,
+        SourdoughMethod.Dreistufig, SourdoughMethod.DetmolderDreistufig, SourdoughMethod.Eigene,
+    };
+
+    private static ValueRange R(double min, double max) => new(min, max);
+
+    /// <summary>Fachvorlage einer Führung, null bei „Eigene“ und der alten Vorlage.</summary>
+    public static MethodSpec? Spec(SourdoughMethod m) => m switch
+    {
+        SourdoughMethod.Einstufig => new MethodSpec(m,
+            "Die Einstufenführung des Handwerks: eher fest, warm und lange. Sie verzeiht viel (15–24 h). " +
+            "Das Anstellgut steuert die Säure: 5 % mild, 7 % herzhaft, 10 % kräftig.",
+            "ADB Lochham (BROTpro 03/2024); Brümmer, Detmold: TA 180, 26 °C, 18 h",
+            new[]
+            {
+                new StageSpec("Sauerteig", 100, R(180, 210), 180, R(25, 30), 27, R(15, 24), 18,
+                    "Säure, Aroma und Trieb in einer Stufe"),
+            },
+            R(5, 10), 7,
+            Variants: new[] { new MethodVariant("mild", 5), new MethodVariant("herzhaft", 7), new MethodVariant("kräftig", 10) }),
+
+        SourdoughMethod.BerlinerKurzsauer => new MethodSpec(m,
+            "Warm und schnell (Pelshenke, Detmold 1942): 3–4 h bei 35 °C. Wenig Essigsäure, mild, wenig Triebkraft. " +
+            "Deshalb 50–70 % des Roggenmehls versäuern und meist etwas Hefe in den Hauptteig. Die 35 °C müssen gehalten werden " +
+            "(Gärbox, Backofen mit Licht).",
+            "ADB Lochham (BROTpro 03/2024)",
+            new[]
+            {
+                new StageSpec("Sauerteig", 100, R(190, 190), 190, R(34, 36), 35, R(3, 4), 3.5,
+                    "schnelle Säuerung"),
+            },
+            R(20, 20), 20,
+            MinRyeAcidPercent: 50),
+
+        SourdoughMethod.MonheimerSalzsauer => new MethodSpec(m,
+            "Mit 2 % Salz (vom Sauerteigmehl) angesetzt. Das Salz bremst die Mikroorganismen: Der Sauer reift gleichmäßig, " +
+            "verträgt lange Standzeiten und schwankende Temperaturen – gut für zu Hause. Mild-aromatisch. " +
+            "Das Salz wird beim Hauptteig abgezogen.",
+            "ADB Lochham (BROTpro 03/2024): TA 200, 2 % Salz, 18–24 h",
+            new[]
+            {
+                new StageSpec("Salzsauer", 100, R(200, 200), 200, R(20, 30), 25, R(18, 24), 20,
+                    "Säure und Aroma, sehr standfest", SaltPercent: 2),
+            },
+            R(15, 25), 20,
+            StarterNote: "Anstellgut: üblicher Richtwert, in den Fachquellen nicht genannt."),
+
+        SourdoughMethod.Dreistufig => new MethodSpec(m,
+            "Klassische Dreistufenführung an einem Tag: Anfrischsauer (Hefen), fester Grundsauer (Aroma, Essigsäure), " +
+            "weicher warmer Vollsauer (Milchsäure, Trieb). Sehr aromatisch und triebstark, aber die Zeiten müssen passen.",
+            "ADB Lochham (BROTpro 03/2024); Brümmer, Detmold: 6 h / 9 h / 3 h",
+            new[]
+            {
+                new StageSpec("Anfrischsauer", 10, R(200, 240), 220, R(24, 26), 25, R(4, 6), 5, "Hefevermehrung"),
+                new StageSpec("Grundsauer", 40, R(160, 180), 170, R(24, 27), 26, R(6, 10), 8, "Aroma, Essigsäure"),
+                new StageSpec("Vollsauer", 50, R(180, 220), 190, R(29, 33), 30, R(3, 4), 3, "Milchsäure und Trieb"),
+            },
+            R(3, 6), 5,
+            StarterNote: "Anstellgut in % vom gesamten Sauerteigmehl (≈ halb so viel wie Mehl im Anfrischsauer)."),
+
+        SourdoughMethod.DetmolderDreistufig => new MethodSpec(m,
+            "Detmolder Dreistufenführung mit Grundsauer über Nacht: sehr wenig Anstellgut, kurzer weicher Anfrischsauer, " +
+            "fester Grundsauer 15–24 h, warmer weicher Vollsauer 3–4 h. Die Profi-Variante für volles Aroma und starken Trieb.",
+            "Richemont Kompetenzzentrum (Pistor): Anfrischsauer TA 250, 5–6 h; Grundsauer TA 160–165, 15–24 h, 23–27 °C",
+            new[]
+            {
+                new StageSpec("Anfrischsauer", 2, R(200, 250), 250, R(25, 26), 25, R(5, 6), 5.5, "Hefevermehrung"),
+                new StageSpec("Grundsauer", 26, R(160, 165), 160, R(23, 27), 24, R(15, 24), 18, "Aroma, Essigsäure"),
+                new StageSpec("Vollsauer", 72, R(180, 220), 200, R(29, 33), 31, R(3, 4), 3, "Milchsäure und Trieb"),
+            },
+            R(1, 2), 1,
+            StarterNote: "Anstellgut in % vom gesamten Sauerteigmehl – im Anfrischsauer etwa halb so viel wie dessen Mehl."),
+
+        _ => null,
+    };
+
+    public static string Describe(SourdoughMethod m) => Spec(m)?.Description ?? m switch
+    {
         SourdoughMethod.FallendeTemperatur =>
-            "Fallende Temperatur: mit warmem Wasser (ca. 28–30 °C) ansetzen und bei Raumtemperatur abkühlen lassen. Erst Hefe und Milchsäure, später etwas Essigsäure – rund im Geschmack.",
-        SourdoughMethod.BerlinerKurzsauer =>
-            "Berliner Kurzsauer: warm und schnell (ca. 35 °C, 3 h). Mild, aber wenig Aroma und Triebkraft – wenn es schnell gehen muss.",
-        SourdoughMethod.DetmolderDreistufig =>
-            "Detmolder Dreistufenführung, vereinfacht: Anfrischsauer weckt die Hefe, fester kühler Grundsauer bildet Essigsäure, weicher warmer Vollsauer Milchsäure und Trieb. Sehr aromatisch, aber aufwendig. Anteile anpassbar.",
-        _ => "Eigene Einstellungen.",
+            "Ältere Vorlage dieser App (warm ansetzen, bei Raumtemperatur abkühlen). Keine Fachvorlage – besser eine der anderen wählen.",
+        _ => "Eigene Einstellungen – keine fachlichen Bereiche zum Vergleich.",
     };
 
     /// <summary>Stufen und Anstellgut-% einer Vorlage.</summary>
-    public static (List<SourStage> Stages, double StarterPercent) Preset(SourdoughMethod m) => m switch
+    public static (List<SourStage> Stages, double StarterPercent) Preset(SourdoughMethod m)
     {
-        SourdoughMethod.FallendeTemperatur => (new List<SourStage>
+        var spec = Spec(m) ?? Spec(SourdoughMethod.Einstufig)!;
+        var stages = spec.Stages.Select(s => new SourStage
         {
-            new SourStage { Name = "Sauerteig", SharePercent = 100, Ta = 200, TemperatureC = 28, TemperatureNote = "fallend auf Raumtemperatur", Hours = 14, HoursNote = "12–16 h" },
-        }, 10),
-        SourdoughMethod.BerlinerKurzsauer => (new List<SourStage>
-        {
-            new SourStage { Name = "Sauerteig", SharePercent = 100, Ta = 200, TemperatureC = 35, Hours = 3, HoursNote = "ca. 3 h" },
-        }, 20),
-        SourdoughMethod.DetmolderDreistufig => (new List<SourStage>
-        {
-            new SourStage { Name = "Anfrischsauer", SharePercent = 10, Ta = 200, TemperatureC = 26, Hours = 6, HoursNote = "5–6 h" },
-            new SourStage { Name = "Grundsauer", SharePercent = 40, Ta = 160, TemperatureC = 24, Hours = 18, HoursNote = "15–24 h" },
-            new SourStage { Name = "Vollsauer", SharePercent = 50, Ta = 200, TemperatureC = 33, Hours = 3, HoursNote = "ca. 3 h" },
-        }, 10),
-        _ => (new List<SourStage>
-        {
-            new SourStage { Name = "Sauerteig", SharePercent = 100, Ta = 200, TemperatureC = 25, Hours = 14, HoursNote = "12–16 h" },
-        }, 15),
-    };
+            Name = s.Name,
+            SharePercent = s.SharePercent,
+            Ta = s.DefaultTa,
+            TemperatureC = s.DefaultTemperatureC,
+            Hours = s.DefaultHours,
+            HoursNote = s.Hours.Min < s.Hours.Max ? $"{Fmt.N(s.Hours.Min)}–{Fmt.N(s.Hours.Max)} h" : "",
+            SaltPercent = s.SaltPercent,
+        }).ToList();
+        return (stages, spec.DefaultStarterPercent);
+    }
+
+    /// <summary>Fachbereiche je Stufe – nur wenn die Stufenzahl zur Vorlage passt.</summary>
+    public static StageSpec? StageSpecFor(SourdoughMethod m, int stageCount, int index)
+    {
+        var spec = Spec(m);
+        if (spec == null || spec.Stages.Count != stageCount || index < 0 || index >= stageCount) return null;
+        return spec.Stages[index];
+    }
+
+    /// <summary>Text für einen Bereich, z. B. „180–210“ oder „190“.</summary>
+    public static string RangeText(ValueRange r) =>
+        Math.Abs(r.Max - r.Min) < 0.001 ? Fmt.N(r.Min) : $"{Fmt.N(r.Min)}–{Fmt.N(r.Max)}";
 
     // ---------- Reifezeit (Faustwert) ----------
 
-    // Anstellgut in % vom Sauerteigmehl → Stunden bei 25 °C, TA 200.
+    // Anstellgut in % vom Mehl der Stufe → Stunden bei 25 °C, TA 200 (Folgestufen: vorige Stufe = „Anstellgut“).
     private static readonly (double Asg, double Hours)[] RipeningAt25 =
     {
-        (1, 23), (2, 21), (5, 18), (10, 14), (20, 11), (30, 9),
+        (1, 23), (2, 21), (5, 18), (10, 14), (20, 11), (30, 9), (50, 6.5), (100, 4.5),
     };
 
     public const double EstimateMinTemp = 18;
     public const double EstimateMaxTemp = 30;
 
     /// <summary>
-    /// Grober Faustwert für die Reifezeit einer einstufigen Führung.
+    /// Grober Faustwert, ab wann eine Stufe reif ist. Fester (niedrigere TA) reift etwas langsamer,
+    /// Salz im Sauer (Monheimer Salzsauer) bremst deutlich.
     /// Null außerhalb von 18–30 °C (dort passt die einfache Faustregel nicht).
     /// </summary>
-    public static double? EstimateHours(double starterPercent, double temperatureC)
+    public static double? EstimateHours(double starterPercent, double temperatureC, double ta = 200, double saltPercent = 0)
     {
         if (temperatureC < EstimateMinTemp || temperatureC > EstimateMaxTemp || starterPercent <= 0) return null;
         var asg = Math.Clamp(starterPercent, RipeningAt25[0].Asg, RipeningAt25[^1].Asg);
@@ -117,69 +234,46 @@ public static class SourdoughGuide
                 break;
             }
         }
+        var firmness = 1 + Math.Clamp((200 - ta) / 200, -0.15, 0.25);
+        var salt = 1 + 0.4 * Math.Clamp(saltPercent, 0, 3);
         // je 10 °C wärmer etwa halbe Zeit
-        return baseHours * Math.Pow(2, (25 - temperatureC) / 10);
+        return baseHours * firmness * salt * Math.Pow(2, (25 - temperatureC) / 10);
+    }
+
+    /// <summary>
+    /// Anstellgut in % vom Mehl der Stufe: 1. Stufe = Anstellgut (umgerechnet vom gesamten Sauerteigmehl
+    /// auf das Mehl dieser Stufe), Folgestufen = gesamte vorige Stufe.
+    /// </summary>
+    private static double StageStarter(IReadOnlyList<SourStage> stages, int i, double starterPercent)
+    {
+        var total = stages.Sum(s => Math.Max(0, s.SharePercent));
+        var share = Math.Max(0, stages[i].SharePercent);
+        if (share <= 0 || total <= 0) return 100;
+        if (i == 0) return starterPercent * total / share;
+        double previous = 0;
+        for (var j = 0; j < i; j++) previous += Math.Max(0, stages[j].SharePercent);
+        return previous / share * 100;
+    }
+
+    /// <summary>Faustwert Reifezeit einer Stufe (Folgestufen: die vorige Stufe wirkt als Anstellgut).</summary>
+    public static double? EstimateStageHours(IReadOnlyList<SourStage> stages, int index, double starterPercent)
+    {
+        if (index < 0 || index >= stages.Count) return null;
+        var s = stages[index];
+        return EstimateHours(StageStarter(stages, index, starterPercent), s.TemperatureC, s.Ta, s.SaltPercent);
     }
 
     // ---------- Geschmack ----------
-
-    /// <summary>
-    /// Tendenz 0 (mild, milchsauer) bis 1 (kräftig, essigsauer) aus Temperatur, TA, Anstellgut und Zeit.
-    /// Mehrstufige Führungen werden nach Mehlanteil gewichtet.
-    /// </summary>
-    public static double FlavorScore(IReadOnlyList<SourStage> stages, double starterPercent)
-    {
-        if (stages.Count == 0) return 0.5;
-        var shareSum = stages.Sum(s => Math.Max(0, s.SharePercent));
-        if (shareSum <= 0) return 0.5;
-
-        double stagePart = 0;
-        foreach (var s in stages)
-        {
-            var w = Math.Max(0, s.SharePercent) / shareSum;
-            var temp = Clamp01((35 - s.TemperatureC) / 15);   // 35 °C mild … 20 °C kräftig
-            var ta = Clamp01((220 - s.Ta) / 70);              // TA 220 mild … 150 kräftig
-            var time = Clamp01((s.Hours - 3) / 21);            // 3 h mild … 24 h kräftig
-            stagePart += w * (0.40 * temp + 0.30 * ta + 0.15 * time) / 0.85;
-        }
-        var asg = Clamp01((30 - starterPercent) / 28);          // 30 % mild … 2 % kräftig
-        return Clamp01(0.82 * stagePart + 0.18 * asg);
-    }
-
-    public static string FlavorText(double score) => CharacterText(score);
-
-    public static string LevelName(int level) => level switch
-    {
-        1 => "sehr mild",
-        2 => "mild",
-        3 => "ausgewogen",
-        4 => "herb",
-        _ => "sehr herb",
-    };
-
-    /// <summary>Vorschlag für eine einstufige Führung je Geschmacksstufe 1 (sehr mild) bis 5 (sehr kräftig).</summary>
-    public static FlavorSuggestion Suggest(int level)
-    {
-        var (temp, ta, asg) = Math.Clamp(level, 1, 5) switch
-        {
-            1 => (30.0, 210.0, 25.0),
-            2 => (28.0, 200.0, 20.0),
-            3 => (25.0, 200.0, 12.0),
-            4 => (23.0, 180.0, 8.0),
-            _ => (21.0, 160.0, 5.0),
-        };
-        var hours = EstimateHours(asg, temp) ?? 14;
-        return new FlavorSuggestion(temp, ta, asg, Math.Round(hours));
-    }
-
-    // ---------- Geschmacksprofil: Säuremenge und Säurecharakter ----------
     //
-    // Sauerteige werden fachlich über zwei Größen beschrieben: wie viel Säure entsteht
-    // (Säuregrad) und wie sie zusammengesetzt ist (Milchsäure : Essigsäure).
-    // Die Säuremenge hängt vor allem davon ab, wie viel Mehl versäuert wird, welches Getreide
-    // (Roggen säuert stärker als Weizen, Weizenmehl puffert am wenigsten) und wie mineralstoffreich
-    // das Mehl ist (Vollkorn > helle Typen). Der Charakter hängt von Temperatur, TA, Anstellgut und Zeit ab.
-    // Die Faktoren sind Schätzwerte für eine Tendenz, keine Messwerte.
+    // Der Geschmack wird nur angezeigt, nicht eingestellt. Drei Größen:
+    // 1. Säuremenge: wie viel Mehl versäuert ist, welches Getreide (Roggen säuert stärker), welcher Mehltyp
+    //    (dunkle Mehle und Vollkorn bilden mehr Säure) und wie reif der Sauer ist.
+    // 2. Gefühlte Säure: Mineralstoffe ALLER Mehle im Brot puffern die Säure. Vollkorn bildet zwar mehr Säure,
+    //    schmeckt aber milder (ADB: Säuregrad R997 / R1150 / Vollkorn 11,4 / 13 / 17, pH 3,9 / 4,1 / 4,4).
+    // 3. Säurecharakter Milchsäure ↔ Essigsäure: vor allem die Temperatur (wirkt stärker als die TA, ADB),
+    //    dann Teigfestigkeit und Standzeit. Salz im Sauer bremst und macht milder.
+    // Dazu das Mehlaroma aus der ganzen Mehlmischung (Roggen, Vollkorn, dunkle Typen).
+    // Alle Faktoren sind Schätzwerte für eine Tendenz, keine Messwerte.
 
     /// <summary>Wie stark ein Getreide im Sauerteig säuert (Roggen = 1).</summary>
     public static double GrainFactor(Grain g) => g switch
@@ -191,32 +285,35 @@ public static class SourdoughGuide
         _ => 0.7,
     };
 
-    /// <summary>Mineralstoffe (Mehltyp) puffern und erhöhen die Säurebildung: Typ 405 = 0,8 … Typ 1740 = 1,2, Vollkorn/Schrot = 1,2.</summary>
+    /// <summary>Mineralstoffe (Mehltyp): Typ 405 = 0,8 … Typ 1740 = 1,2, Vollkorn/Schrot = 1,2.</summary>
     public static double AshFactor(Ingredient flour)
     {
-        var text = (flour.FlourType + " " + flour.Name).ToLowerInvariant();
-        if (text.Contains("voll") || text.Contains("schrot")) return 1.2;
+        if (Guidelines.IsWholeGrain(flour)) return 1.2;
         var digits = new string(flour.FlourType.Where(char.IsDigit).ToArray());
-        if (!int.TryParse(digits, out var type) || type <= 0) return 1.0;
+        if (!int.TryParse(digits, out var type) || type <= 0)
+        {
+            digits = new string(flour.Name.Where(char.IsDigit).ToArray());
+            if (!int.TryParse(digits, out type) || type <= 0) return 1.0;
+        }
         return 0.8 + Clamp01((type - 405) / 1335.0) * 0.4;
     }
 
+    /// <summary>Pufferwirkung eines Mehls auf die gefühlte Säure (stärker als die Mehrbildung von Säure).</summary>
+    public static double BufferFactor(Ingredient flour) => Math.Pow(AshFactor(flour), 2);
+
     /// <summary>
-    /// Wie viel Säure die Führung bildet (1 = reif nach Faustwert). Unreif weniger, länger mehr.
+    /// Wie viel Säure die Führung bildet (1 = reif nach Faustwert). Unreif weniger, überreif mehr.
     /// Kurze warme Führungen (ab 32 °C, bis 5 h) bilden wenig Säure.
     /// </summary>
     public static double ProcessAcidFactor(IReadOnlyList<SourStage> stages, double starterPercent)
     {
         var total = stages.Sum(s => Math.Max(0, s.SharePercent));
         if (total <= 0) return 1;
-        double f = 0, previousShare = 0;
+        double f = 0;
         for (var i = 0; i < stages.Count; i++)
         {
             var s = stages[i];
-            var share = Math.Max(0, s.SharePercent);
-            var w = share / total;
-            // in Folgestufen wirkt die vorige Stufe wie Anstellgut
-            var asg = i == 0 ? starterPercent : (share > 0 ? previousShare / share * 100 : 100);
+            var w = Math.Max(0, s.SharePercent) / total;
             double fi;
             if (s.TemperatureC >= 32 && s.Hours <= 5)
             {
@@ -224,57 +321,183 @@ public static class SourdoughGuide
             }
             else
             {
-                var est = EstimateHours(asg, s.TemperatureC);
+                var est = EstimateHours(StageStarter(stages, i, starterPercent), s.TemperatureC, s.Ta, s.SaltPercent);
                 var ratio = est is double e && e > 0 ? s.Hours / e : 1;
-                fi = Math.Clamp(0.75 + 0.25 * ratio, 0.7, 1.25);
+                fi = Math.Clamp(0.75 + 0.25 * ratio, 0.7, 1.3);
             }
             f += w * fi;
-            previousShare += share;
         }
         return f;
     }
 
-    /// <summary>Geschmacksprofil eines Rezeptentwurfs aus beiden Sauerteigen.</summary>
-    public static FlavorProfile Profile(RecipeDesign d)
+    /// <summary>
+    /// Säurecharakter 0 (mild, milchsauer) bis 1 (herb, essigbetont) aus Temperatur, TA, Zeit und Salz.
+    /// Mehrstufige Führungen werden nach Mehlanteil gewichtet.
+    /// </summary>
+    public static double CharacterScore(IReadOnlyList<SourStage> stages)
     {
-        var parts = new List<(string Name, double Acid, double Character)>();
-        if (d.UseSourdough && d.AcidificationPercent > 0)
+        if (stages.Count == 0) return 0.5;
+        var shareSum = stages.Sum(s => Math.Max(0, s.SharePercent));
+        if (shareSum <= 0) return 0.5;
+        double c = 0;
+        foreach (var s in stages)
         {
-            var flour = d.ResolveSourdoughFlour();
+            var w = Math.Max(0, s.SharePercent) / shareSum;
+            var temp = Clamp01((35 - s.TemperatureC) / 15);   // 35 °C mild … 20 °C herb
+            var ta = Clamp01((230 - s.Ta) / 80);              // TA 230 mild … 150 herb
+            var time = Clamp01((s.Hours - 3) / 21);           // 3 h … 24 h
+            var stage = 0.55 * temp + 0.25 * ta + 0.20 * time;
+            if (s.SaltPercent > 0) stage -= 0.08;
+            c += w * stage;
+        }
+        return Clamp01(c);
+    }
+
+    /// <summary>Ein Sauerteig als Eingabe für die Geschmacksanzeige.</summary>
+    public sealed class SourInput
+    {
+        public string Name { get; set; } = "Sauerteig";
+        public Ingredient? Flour { get; set; }
+        public double AcidificationPercent { get; set; }
+        public List<SourStage> Stages { get; set; } = new();
+        public double StarterPercent { get; set; }
+
+        public SourInput Copy() => new()
+        {
+            Name = Name, Flour = Flour, AcidificationPercent = AcidificationPercent,
+            StarterPercent = StarterPercent, Stages = Stages.Select(s => s.Copy()).ToList(),
+        };
+    }
+
+    public static List<SourInput> Inputs(RecipeDesign d)
+    {
+        var list = new List<SourInput>();
+        if (!d.UseSourdough) return list;
+        if (d.AcidificationPercent > 0)
+        {
             var stages = d.EffectiveSourStages();
-            var acid = d.AcidificationPercent / 100
-                       * (flour != null ? GrainFactor(flour.Grain) * AshFactor(flour) : 1)
-                       * ProcessAcidFactor(stages, d.StarterPercent);
+            var flour = d.ResolveSourdoughFlour();
             var name = stages.Count > 1 ? "Sauerteig (mehrstufig)" : (string.IsNullOrWhiteSpace(stages[0].Name) ? "Sauerteig" : stages[0].Name);
             if (flour != null) name += $" – {Names.Display(flour)}";
-            parts.Add((name, acid, FlavorScore(stages, d.StarterPercent)));
+            list.Add(new SourInput { Name = name, Flour = flour, AcidificationPercent = d.AcidificationPercent, Stages = stages, StarterPercent = d.StarterPercent });
         }
-        if (d.UseSourdough && d.Second.Use && d.Second.AcidificationPercent > 0)
+        if (d.Second.Use && d.Second.AcidificationPercent > 0)
         {
             var flour = d.ResolveSecondFlour();
-            var stages = new List<SourStage> { d.Second.Stage };
-            var acid = d.Second.AcidificationPercent / 100
-                       * (flour != null ? GrainFactor(flour.Grain) * AshFactor(flour) : 1)
-                       * ProcessAcidFactor(stages, d.Second.StarterPercent);
             var name = string.IsNullOrWhiteSpace(d.Second.Stage.Name) ? "Sauerteig 2" : d.Second.Stage.Name;
             if (flour != null) name += $" – {Names.Display(flour)}";
-            parts.Add((name, acid, FlavorScore(stages, d.Second.StarterPercent)));
+            list.Add(new SourInput { Name = name, Flour = flour, AcidificationPercent = d.Second.AcidificationPercent, Stages = new List<SourStage> { d.Second.Stage }, StarterPercent = d.Second.StarterPercent });
         }
+        return list;
+    }
 
-        var profile = new FlavorProfile();
-        var totalAcid = parts.Sum(p => p.Acid);
-        if (totalAcid <= 0) return profile;
-
-        profile.HasSourdough = true;
-        profile.Acidity = Clamp01(totalAcid / AcidReference);
-        profile.Character = Clamp01(parts.Sum(p => p.Acid * p.Character) / totalAcid);
-        foreach (var p in parts)
-            profile.Contributions.Add(new FlavorContribution(p.Name, p.Acid / totalAcid * 100, p.Character));
+    /// <summary>Erwartetes Geschmacksprofil des ganzen Brotes (Sauerteige und alle Mehle der Mischung).</summary>
+    public static FlavorProfile Profile(RecipeDesign d, bool withHints = false)
+    {
+        var inputs = Inputs(d);
+        var profile = Compute(inputs, d);
+        if (withHints && profile.HasSourdough)
+            AddHints(profile, inputs, d);
         return profile;
     }
 
-    /// <summary>Säure-Index, der als „voll“ gilt: ca. ein Roggenvollkornbrot mit 40–45 % Versäuerung.</summary>
-    public const double AcidReference = 0.5;
+    private static FlavorProfile Compute(List<SourInput> inputs, RecipeDesign d)
+    {
+        var profile = new FlavorProfile();
+        var mix = d.Flours.Where(f => f.Percent > 0).ToList();
+        var mixSum = mix.Sum(f => f.Percent);
+
+        // Mehlaroma und Puffer aus der ganzen Mischung
+        double buffer = 1, rye = 0, whole = 0, dark = 0;
+        if (mixSum > 0)
+        {
+            buffer = mix.Sum(f => f.Percent / mixSum * BufferFactor(f.Flour));
+            rye = mix.Where(f => f.Flour.Grain == Grain.Roggen).Sum(f => f.Percent) / mixSum;
+            whole = mix.Where(f => Guidelines.IsWholeGrain(f.Flour)).Sum(f => f.Percent) / mixSum;
+            dark = mix.Sum(f => f.Percent / mixSum * Clamp01((AshFactor(f.Flour) - 0.8) / 0.4));
+        }
+        profile.HasFlours = mixSum > 0;
+        profile.Aroma = Clamp01(0.55 * rye + 0.25 * whole + 0.20 * dark);
+
+        // Säure aus den Sauerteigen
+        var parts = new List<(string Name, double Acid, double Character)>();
+        foreach (var s in inputs)
+        {
+            var acid = s.AcidificationPercent / 100
+                       * (s.Flour != null ? GrainFactor(s.Flour.Grain) * AshFactor(s.Flour) : 1)
+                       * ProcessAcidFactor(s.Stages, s.StarterPercent);
+            parts.Add((s.Name, acid, CharacterScore(s.Stages)));
+        }
+        var totalAcid = parts.Sum(p => p.Acid);
+        if (totalAcid > 0)
+        {
+            profile.HasSourdough = true;
+            profile.Acidity = Clamp01(totalAcid / Math.Max(0.5, buffer) / AcidReference);
+            profile.Character = Clamp01(parts.Sum(p => p.Acid * p.Character) / totalAcid);
+            foreach (var p in parts)
+                profile.Contributions.Add(new FlavorContribution(p.Name, p.Acid / totalAcid * 100, p.Character));
+        }
+
+        // Hinweise zum Mehl und zu den Vorstufen
+        if (whole > 0.3)
+            profile.Notes.Add("Vollkorn bildet mehr Säure, puffert sie aber auch – schmeckt milder als die Säuremenge vermuten lässt.");
+        else if (dark > 0.6 && rye > 0.5)
+            profile.Notes.Add("Dunkle Roggenmehle puffern die Säure – runder als ein Brot aus hellem Roggenmehl (Typ 997).");
+        else if (rye > 0.5 && dark < 0.45)
+            profile.Notes.Add("Helles Roggenmehl puffert wenig – die Säure kommt deutlicher durch.");
+        if (rye < 0.5 && profile.HasSourdough)
+            profile.Notes.Add("Der hohe Weizen-/Dinkelanteil im Hauptteig macht das Brot heller und milder im Aroma.");
+        if (d.UseScald)
+            profile.Notes.Add("Brühstück: saftiger, leicht süßlich, verlängert die Frischhaltung.");
+        if (d.UsePoolish)
+            profile.Notes.Add("Poolish: mehr Weizenaroma, feine Säure, offenere Krume.");
+        if (d.UseSoaker)
+            profile.Notes.Add("Saaten bringen nussige Röstaromen.");
+        return profile;
+    }
+
+    private static void AddHints(FlavorProfile baseline, List<SourInput> inputs, RecipeDesign d)
+    {
+        if (inputs.Count == 0) return;
+        var first = inputs[0];
+        if (first.Stages.Count == 0) return;
+        // Die Stufe mit dem größten Mehlanteil prägt den Charakter am stärksten.
+        var main = 0;
+        for (var i = 1; i < first.Stages.Count; i++)
+            if (first.Stages[i].SharePercent > first.Stages[main].SharePercent) main = i;
+        var stageName = first.Stages.Count > 1 ? first.Stages[main].Name : "Sauerteig";
+
+        void Try(string label, Action<SourInput> change)
+        {
+            var copy = inputs.Select(x => x.Copy()).ToList();
+            change(copy[0]);
+            var p = Compute(copy, d);
+            var dA = p.Acidity - baseline.Acidity;
+            var dC = p.Character - baseline.Character;
+            var effects = new List<string>();
+            if (dA > 0.02) effects.Add("säuerlicher");
+            else if (dA < -0.02) effects.Add("weniger sauer");
+            if (dC > 0.02) effects.Add("herber (mehr Essigsäure)");
+            else if (dC < -0.02) effects.Add("milder (mehr Milchsäure)");
+            if (effects.Count > 0)
+                baseline.Hints.Add(new FlavorHint(label, string.Join(", ", effects)));
+        }
+
+        var st = first.Stages[main];
+        Try($"{stageName} 3 °C kühler", s => s.Stages[main].TemperatureC -= 3);
+        Try($"{stageName} 3 °C wärmer", s => s.Stages[main].TemperatureC += 3);
+        Try($"{stageName} fester (TA {Fmt.N(st.Ta - 20)})", s => s.Stages[main].Ta -= 20);
+        Try($"{stageName} weicher (TA {Fmt.N(st.Ta + 20)})", s => s.Stages[main].Ta += 20);
+        Try($"{stageName} 4 h länger", s => s.Stages[main].Hours += 4);
+        if (first.StarterPercent > 1)
+            Try($"Anstellgut halbiert ({Fmt.P(first.StarterPercent / 2)})", s => s.StarterPercent /= 2);
+        Try($"Versäuerung +5 Punkte ({Fmt.P(first.AcidificationPercent + 5)})", s => s.AcidificationPercent += 5);
+        if (first.AcidificationPercent > 10)
+            Try($"Versäuerung −5 Punkte ({Fmt.P(first.AcidificationPercent - 5)})", s => s.AcidificationPercent -= 5);
+    }
+
+    /// <summary>Säure-Index für „sehr sauer“. Roggenbrot (Typ 1150, 42 %) ≈ 0,65, Roggenmischbrot 70/30 ≈ 0,55.</summary>
+    public const double AcidReference = 0.65;
 
     public static string AcidityText(double a) => a switch
     {
@@ -294,6 +517,15 @@ public static class SourdoughGuide
         _ => "scharf-säuerlich (essigbetont)",
     };
 
+    public static string AromaText(double a) => a switch
+    {
+        < 0.20 => "hell, mild",
+        < 0.40 => "leicht kernig",
+        < 0.60 => "würzig",
+        < 0.80 => "kräftig-würzig",
+        _ => "sehr kräftig, herzhaft",
+    };
+
     private static double Clamp01(double v) => Math.Clamp(v, 0, 1);
 
     /// <summary>Zahl für CSS (immer mit Punkt).</summary>
@@ -303,20 +535,33 @@ public static class SourdoughGuide
 /// <summary>Anteil eines Sauerteigs an der Gesamtsäure.</summary>
 public readonly record struct FlavorContribution(string Name, double AcidSharePercent, double Character);
 
-/// <summary>Erwartetes Geschmacksprofil: wie sauer (Säuremenge) und wie die Säure schmeckt (Charakter).</summary>
+/// <summary>Was eine Änderung am Geschmack bewirken würde (nur Anzeige).</summary>
+public readonly record struct FlavorHint(string Change, string Effect);
+
+/// <summary>Erwartetes Geschmacksprofil des Brotes.</summary>
 public class FlavorProfile
 {
     public bool HasSourdough { get; set; }
+    public bool HasFlours { get; set; }
 
-    /// <summary>0 = kaum säuerlich … 1 = sehr sauer.</summary>
+    /// <summary>Gefühlte Säure: 0 = kaum säuerlich … 1 = sehr sauer.</summary>
     public double Acidity { get; set; }
 
     /// <summary>0 = mild-milchsauer … 1 = scharf-essigsauer.</summary>
     public double Character { get; set; } = 0.5;
 
+    /// <summary>Mehlaroma: 0 = hell, mild … 1 = kräftig, herzhaft.</summary>
+    public double Aroma { get; set; }
+
     public List<FlavorContribution> Contributions { get; } = new();
+    public List<string> Notes { get; } = new();
+    public List<FlavorHint> Hints { get; } = new();
 
     public string AcidityText => HasSourdough ? SourdoughGuide.AcidityText(Acidity) : "nicht säuerlich";
     public string CharacterText => HasSourdough ? SourdoughGuide.CharacterText(Character) : "–";
-    public string Summary => HasSourdough ? $"{AcidityText}, {CharacterText}" : "ohne Sauerteig – nicht säuerlich";
+    public string AromaText => SourdoughGuide.AromaText(Aroma);
+
+    public string Summary => HasSourdough
+        ? $"{AcidityText}, {CharacterText} · Mehl {AromaText}"
+        : $"nicht säuerlich · Mehl {AromaText}";
 }

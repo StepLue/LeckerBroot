@@ -103,86 +103,146 @@ else
                     break;
 
                 case 2:
-                    var taRange = Guidelines.Ta(bt);
+                    var taRange = Guidelines.Ta(bt, analysis.WholeGrainShare);
                     <h2>3 · Teigausbeute</h2>
                     <div class="form-grid">
                         <label>TA <input type="number" min="100" max="250" step="1" @bind="_d.Ta" /></label>
                         <div class="hint">
                             = @Fmt.P(_d.Ta - 100) Wasser bezogen aufs Mehl<br />
-                            Richtwert @Names.Of(bt): <strong>@Fmt.N(taRange.Min)–@Fmt.N(taRange.Max)</strong>
+                            Richtwert @Names.Of(bt)@(analysis.WholeGrainShare > 0.05 ? $" mit {Fmt.P(Math.Round(analysis.WholeGrainShare * 100))} Vollkorn/Schrot" : ""): <strong>@Fmt.N(taRange.Min)–@Fmt.N(taRange.Max)</strong>
                             <button class="btn small" @onclick="() => _d.Ta = taRange.Mid">@Fmt.N(taRange.Mid) übernehmen</button>
                         </div>
                     </div>
                     <div class="hint">
-                        TA = (Mehl + Flüssigkeit) ÷ Mehl × 100. Vollkorn und Roggen binden mehr Wasser (+5 bis 10 Punkte),
-                        Kastenbrote vertragen mehr (170–185). Wasser aus Sauerteig, Vorteig und Brühstück ist hier enthalten
-                        und wird vom Hauptteig abgezogen.
+                        TA = (Mehl + Flüssigkeit) ÷ Mehl × 100. Berufsschul-Richtwerte (Europa-Lehrmittel) für helle Handelsmehle:
+                        Roggenbrot 175–178 · Roggenmischbrot 172–176 · Weizenmischbrot 166–170. Vollkorn und Schrot binden mehr Wasser –
+                        der Bereich verschiebt sich hier anteilig um bis zu 10 Punkte. Kastenbrote vertragen etwas mehr.
+                        Wasser aus Sauerteig, Vorteig und Brühstück ist enthalten und wird vom Hauptteig abgezogen.
                     </div>
                     break;
 
                 case 3:
                     var acid = Guidelines.Acidification(bt);
                     var stages = _d.SourStages;
-                    var profile = SourdoughGuide.Profile(_d);
-                    var sugg = SourdoughGuide.Suggest(_d.FlavorLevel);
-                    var firstEstimate = stages.Count > 0 ? SourdoughGuide.EstimateHours(_d.StarterPercent, stages[0].TemperatureC) : null;
+                    var spec = SourdoughGuide.Spec(_d.SourdoughMethod);
+                    var profile = SourdoughGuide.Profile(_d, withHints: true);
+                    var shortWarm = (spec?.MinRyeAcidPercent ?? 0) >= 50;
+                    var minRye = Guidelines.MinRyeAcidificationPercent(analysis.RyeShare, shortWarm);
+                    var suggestAcid = SuggestedAcidification(analysis.RyeShare, minRye, acid);
+                    var showSalt = stages.Any(x => x.SaltPercent > 0) || _d.SourdoughMethod == SourdoughMethod.MonheimerSalzsauer;
                     <h2>4 · Sauerteig</h2>
                     <label class="check"><input type="checkbox" @bind="_d.UseSourdough" /> mit Sauerteig</label>
                     if (_d.UseSourdough)
                     {
-                        <div class="form-grid">
-                            <label class="wide">Mehl für den Sauerteig
-                                <IngredientSelect Value="_d.SourdoughFlour" ValueChanged="ing => _d.SourdoughFlour = ing"
-                                                  Only="MixFlours" Placeholder="– Mehl aus der Mischung wählen –" />
-                            </label>
-                            <label>Versäuerung (% Gesamtmehl) <input type="number" min="0" max="100" step="1" @bind="_d.AcidificationPercent" /></label>
-                            <label>Anstellgut (% Sauerteigmehl) <input type="number" min="0" max="100" step="1" @bind="_d.StarterPercent" /></label>
-                            <label>Anstellgut
-                                <IngredientSelect Value="_d.Starter" ValueChanged="ing => _d.Starter = ing" Kinds="StarterKinds" />
-                            </label>
-                        </div>
-                        <div class="hint">
-                            Versäuerung für @Names.Of(bt): <strong>@Fmt.N(acid.Min)–@Fmt.N(acid.Max) %</strong> vom Gesamtmehl
-                            <button class="btn tiny" @onclick="() => _d.AcidificationPercent = acid.Mid">@Fmt.N(acid.Mid) % übernehmen</button>
-                            @if (analysis.RyeFlour > 0)
-                            {
-                                var minRye = Guidelines.MinRyeAcidificationPercent(analysis.RyeShare, _d.SourdoughMethod == SourdoughMethod.BerlinerKurzsauer);
-                                <br />
-                                <span class="@(analysis.RyeAcidificationPercent < minRye - 0.5 ? "bad" : "")">
-                                    Vom Roggenmehl versäuert: <strong>@Fmt.P(analysis.RyeAcidificationPercent)</strong>
-                                    – Richtwert bei @Fmt.P(analysis.RyeShare * 100) Roggen: mind. ca. @Fmt.P(Math.Round(minRye))
-                                </span>
-                                <br />
-                                <span class="muted">Roggen braucht Säure, damit seine Enzyme die Stärke nicht abbauen. Je weniger Roggen im Brot, desto größer muss sein versäuerter Anteil sein. Kurzsauer bildet wenig Säure → mind. 50 %.</span>
-                            }
-                        </div>
-
                         <h3>Führung</h3>
                         <div class="segmented">
-                            @foreach (var m in Methods)
+                            @foreach (var m in MethodChoices)
                             {
                                 var method = m;
                                 <button class="seg @(_d.SourdoughMethod == method ? "on" : "")" @onclick="() => ApplyMethod(method)">@SourdoughGuide.Name(method)</button>
                             }
                         </div>
-                        <p class="hint">@SourdoughGuide.Describe(_d.SourdoughMethod)</p>
+                        <div class="method-box">
+                            @SourdoughGuide.Describe(_d.SourdoughMethod)
+                            @if (spec?.Variants is { Count: > 0 } variants)
+                            {
+                                <div class="variants">
+                                    <span class="small-text">Variante laut Quelle:</span>
+                                    @foreach (var v in variants)
+                                    {
+                                        var variant = v;
+                                        <button class="btn tiny @(Math.Abs(_d.StarterPercent - variant.StarterPercent) < 0.01 ? "btn-accent" : "")" @onclick="() => _d.StarterPercent = variant.StarterPercent">@variant.Label · @Fmt.P(variant.StarterPercent) Anstellgut</button>
+                                    }
+                                </div>
+                            }
+                            @if (spec != null)
+                            {
+                                <span class="source">Quelle: @spec.Source</span>
+                            }
+                        </div>
 
+                        <div class="form-grid">
+                            <label class="wide">Mehl für den Sauerteig
+                                <IngredientSelect Value="_d.SourdoughFlour" ValueChanged="ing => _d.SourdoughFlour = ing"
+                                                  Only="MixFlours" Placeholder="– Mehl aus der Mischung wählen –" />
+                            </label>
+                            <label>Versäuerung (% Gesamtmehl)
+                                <input type="number" min="0" max="100" step="1" @bind="_d.AcidificationPercent" />
+                                <span class="spec-range @(acid.Contains(_d.AcidificationPercent) ? "" : "bad")">@Names.Of(bt): @SourdoughGuide.RangeText(acid) %</span>
+                            </label>
+                            <label>Anstellgut (% Sauerteigmehl)
+                                <input type="number" min="0" max="100" step="0.5" @bind="_d.StarterPercent" />
+                                @if (spec != null)
+                                {
+                                    <span class="spec-range @(spec.StarterPercent.Contains(_d.StarterPercent) ? "" : "bad")">Vorlage: @SourdoughGuide.RangeText(spec.StarterPercent) %</span>
+                                }
+                            </label>
+                            <label>Anstellgut
+                                <IngredientSelect Value="_d.Starter" ValueChanged="ing => _d.Starter = ing" Kinds="StarterKinds" />
+                            </label>
+                        </div>
+                        if (spec != null && !string.IsNullOrEmpty(spec.StarterNote))
+                        {
+                            <p class="small-text muted">@spec.StarterNote</p>
+                        }
+                        <div class="hint">
+                            Fachwert Versäuerung für deine Mischung: <strong>@Fmt.P(suggestAcid)</strong> vom Gesamtmehl
+                            <button class="btn tiny" @onclick="() => _d.AcidificationPercent = suggestAcid">übernehmen</button>
+                            @if (analysis.RyeFlour > 0)
+                            {
+                                <br />
+                                <span class="@(analysis.RyeAcidificationPercent < minRye - Guidelines.RyeAcidTolerance - 0.5 ? "bad" : "")">
+                                    Vom Roggenmehl versäuert: <strong>@Fmt.P(analysis.RyeAcidificationPercent)</strong>
+                                    – fachlich bei @Fmt.P(Math.Round(analysis.RyeShare * 100)) Roggen: ca. @Fmt.P(Math.Round(minRye))
+                                    @(shortWarm ? " (Kurzsauer: 50–70 %)" : "")
+                                </span>
+                                <br />
+                                <span class="muted">
+                                    Roggen braucht Säure, damit seine Enzyme die Stärke nicht abbauen. Fachlich: Roggenbrot ca. 40 %, Roggenmischbrot ca. 50 % des Roggens
+                                    (mittlere Säuerung, IREKS), Weizenmischbrote mehr. Heutige Roggenmehle sind enzymärmer – etwa 5 Punkte weniger gehen meist auch.
+                                    Große Brote brauchen eher mehr Säure.
+                                </span>
+                            }
+                        </div>
+
+                        <h3>Stufen</h3>
                         <div class="table-wrap">
                         <table class="ing-table edit">
                             <thead>
-                                <tr><th>Stufe</th><th class="num">Anteil %</th><th class="num">TA</th><th class="num">°C</th><th class="num">Std.</th><th>Hinweis</th><th></th></tr>
+                                <tr>
+                                    <th>Stufe</th><th class="num">Anteil %</th><th class="num">TA</th><th class="num">°C</th><th class="num">Std.</th>
+                                    @if (showSalt) { <th class="num">Salz %</th> }
+                                    <th>Hinweis</th><th></th>
+                                </tr>
                             </thead>
                             <tbody>
                                 @for (var i = 0; i < stages.Count; i++)
                                 {
                                     var idx = i;
                                     var stage = stages[i];
+                                    var ss = SourdoughGuide.StageSpecFor(_d.SourdoughMethod, stages.Count, i);
                                     <tr>
-                                        <td><input class="name-input" @bind="stage.Name" /></td>
-                                        <td class="num"><input class="num-input" type="number" min="0" max="100" step="5" @bind="stage.SharePercent" /></td>
-                                        <td class="num"><input class="num-input" type="number" min="100" max="300" step="5" @bind="stage.Ta" /></td>
-                                        <td class="num"><input class="num-input" type="number" min="0" max="45" step="1" @bind="stage.TemperatureC" /></td>
-                                        <td class="num"><input class="num-input" type="number" min="0" max="72" step="0.5" @bind="stage.Hours" @bind:after="() => stage.HoursNote = string.Empty" /></td>
+                                        <td>
+                                            <input class="name-input" @bind="stage.Name" />
+                                            @if (ss != null) { <span class="spec-range">@ss.Purpose</span> }
+                                        </td>
+                                        <td class="num"><input class="num-input" type="number" min="0" max="100" step="1" @bind="stage.SharePercent" /></td>
+                                        <td class="num">
+                                            <input class="num-input" type="number" min="100" max="300" step="5" @bind="stage.Ta" />
+                                            @if (ss != null) { <span class="spec-range @(ss.Ta.Contains(stage.Ta) ? "" : "bad")">@SourdoughGuide.RangeText(ss.Ta)</span> }
+                                        </td>
+                                        <td class="num">
+                                            <input class="num-input" type="number" min="0" max="45" step="1" @bind="stage.TemperatureC" />
+                                            @if (ss != null) { <span class="spec-range @(ss.TemperatureC.Contains(stage.TemperatureC) ? "" : "bad")">@SourdoughGuide.RangeText(ss.TemperatureC)</span> }
+                                        </td>
+                                        <td class="num">
+                                            <input class="num-input" type="number" min="0" max="72" step="0.5" @bind="stage.Hours" @bind:after="() => stage.HoursNote = string.Empty" />
+                                            @if (ss != null) { <span class="spec-range @(ss.Hours.Contains(stage.Hours) ? "" : "bad")">@SourdoughGuide.RangeText(ss.Hours) h</span> }
+                                        </td>
+                                        @if (showSalt)
+                                        {
+                                            <td class="num"><input class="num-input" type="number" min="0" max="5" step="0.1" @bind="stage.SaltPercent" /></td>
+                                        }
                                         <td><input class="note-input" @bind="stage.TemperatureNote" placeholder="z. B. fallend" /></td>
                                         <td>
                                             @if (stages.Count > 1)
@@ -197,11 +257,27 @@ else
                         </div>
                         <div class="row-between">
                             <button class="btn small" @onclick="AddSourStage">+ Stufe</button>
-                            @if (firstEstimate is double est)
-                            {
-                                <span class="muted small-text">Faustwert Reifezeit 1. Stufe: ca. @Fmt.N(Math.Round(est)) h (@Fmt.P(_d.StarterPercent) Anstellgut, @Fmt.N(stages[0].TemperatureC) °C)</span>
-                            }
+                            <span class="muted small-text">Grau: Bereich der Fachvorlage · Rot: außerhalb</span>
                         </div>
+                        <ul class="ripe-list small-text">
+                            @for (var i = 0; i < stages.Count; i++)
+                            {
+                                var est = SourdoughGuide.EstimateStageHours(stages, i, _d.StarterPercent);
+                                var stg = stages[i];
+                                if (est is double e)
+                                {
+                                    var ratio = e > 0 ? stg.Hours / e : 1;
+                                    <li class="@(ratio > 1.6 || ratio < 0.7 ? "bad" : "")">
+                                        @stg.Name: Faustwert reif nach ca. @Fmt.N(Math.Round(e)) h, eingestellt @Fmt.N(stg.Hours) h
+                                        @(ratio > 1.6 ? " – deutlich überreif (mehr Säure, weniger Trieb)" : ratio < 0.7 ? " – noch nicht reif (wenig Säure und Trieb)" : " – passt")
+                                    </li>
+                                }
+                                else
+                                {
+                                    <li class="muted">@stg.Name: bei @Fmt.N(stg.TemperatureC) °C keine Faustformel – Zeiten der Vorlage nehmen.</li>
+                                }
+                            }
+                        </ul>
 
                         <h3>Zweiter Sauerteig</h3>
                         <div class="flavor">
@@ -223,87 +299,33 @@ else
                                     <label>Std. <input type="number" min="0" max="72" step="0.5" @bind="_d.Second.Stage.Hours" @bind:after="() => _d.Second.Stage.HoursNote = string.Empty" /></label>
                                 </div>
                                 <div class="actions">
-                                    <button class="btn tiny" @onclick="() => SecondPreset(200)">flüssig (TA 200, 26 °C, 8–12 h)</button>
+                                    <button class="btn tiny" @onclick="() => SecondPreset(200)">flüssig (TA 200, 26 °C, 10–14 h)</button>
                                     <button class="btn tiny" @onclick="() => SecondPreset(150)">fest / Lievito Madre (TA 150)</button>
                                 </div>
                                 <p class="small-text">
                                     Versäuerung gesamt: <strong>@Fmt.P(_d.AcidificationPercent + _d.Second.AcidificationPercent)</strong>
-                                    (@Fmt.P(_d.AcidificationPercent) + @Fmt.P(_d.Second.AcidificationPercent)) – Richtwert @Names.Of(bt): @Fmt.N(acid.Min)–@Fmt.N(acid.Max) %
+                                    (@Fmt.P(_d.AcidificationPercent) + @Fmt.P(_d.Second.AcidificationPercent)) – Richtwert @Names.Of(bt): @SourdoughGuide.RangeText(acid) %
                                 </p>
                             }
                         </div>
                         <p class="hint">
-                            Sinnvoll vor allem bei weizenbetonten Misch- und Weizenbroten: Der Roggensauerteig bringt herzhaftes Aroma,
-                            dunklere Krume und Frischhaltung, der Weizensauerteig macht das Brot mild und locker.
-                            Rezepte nutzen z. B. je ca. 10–25 % vom Gesamtmehl für jeden der beiden Sauerteige.
-                            Einen Weizensauerteig kannst du aus deinem Roggen-Anstellgut ansetzen, indem du ihn mit Weizenmehl fütterst.
-                        </p>
-
-                        <h3>Erwarteter Geschmack</h3>
-                        <div class="flavor">
-                            @if (!profile.HasSourdough)
-                            {
-                                <p class="small-text">Ohne Versäuerung – nicht säuerlich.</p>
-                            }
-                            else
-                            {
-                                <div class="flavor-scale">
-                                    <span class="flavor-label">Säuremenge</span>
-                                    <div class="flavor-bar acid" title="Wie sauer: Versäuerung, Getreide, Mehltyp, Reife">
-                                        <span class="flavor-marker" style="left: @SourdoughGuide.Css(profile.Acidity * 100)%"></span>
-                                    </div>
-                                    <strong class="flavor-value">@profile.AcidityText</strong>
-                                </div>
-                                <div class="flavor-ends"><span>kaum</span><span>sehr sauer</span></div>
-
-                                <div class="flavor-scale">
-                                    <span class="flavor-label">Charakter</span>
-                                    <div class="flavor-bar" title="Wie die Säure schmeckt: Temperatur, TA, Anstellgut, Zeit">
-                                        <span class="flavor-marker" style="left: @SourdoughGuide.Css(profile.Character * 100)%"></span>
-                                    </div>
-                                    <strong class="flavor-value">@profile.CharacterText</strong>
-                                </div>
-                                <div class="flavor-ends"><span>mild, milchsauer</span><span>herb, essigsauer</span></div>
-
-                                if (profile.Contributions.Count > 1)
-                                {
-                                    <div class="small-text muted">
-                                        Anteil an der Säure:
-                                        @foreach (var c in profile.Contributions)
-                                        {
-                                            <span class="contrib">@c.Name @Fmt.P(Math.Round(c.AcidSharePercent))</span>
-                                        }
-                                    </div>
-                                }
-
-                                <div class="flavor-target">
-                                    <span class="small-text">Ziel Charakter:</span>
-                                    <span class="muted small-text">mild</span>
-                                    <input type="range" min="1" max="5" step="1" @bind="_d.FlavorLevel" @bind:event="oninput" />
-                                    <span class="muted small-text">herb</span>
-                                    <strong class="small-text">@SourdoughGuide.LevelName(_d.FlavorLevel)</strong>
-                                </div>
-                                <div class="flavor-suggest">
-                                    Vorschlag 1. Sauerteig: @Fmt.N(sugg.TemperatureC) °C · TA @Fmt.N(sugg.Ta) · @Fmt.P(sugg.StarterPercent) Anstellgut · ca. @Fmt.N(sugg.Hours) h
-                                    <button class="btn tiny" disabled="@(stages.Count != 1)" @onclick="ApplyFlavor">Übernehmen</button>
-                                    @if (stages.Count != 1)
-                                    {
-                                        <span class="muted small-text">(nur bei einstufiger Führung)</span>
-                                    }
-                                </div>
-                            }
-                        </div>
-                        <p class="hint">
-                            <strong>Wie sauer</strong> das Brot wird, bestimmen vor allem die Versäuerung, das Getreide im Sauerteig
-                            (Roggen säuert deutlich stärker als Weizen oder Dinkel) und der Mehltyp (Vollkorn und dunkle Typen mehr als helle).
-                            <strong>Wie die Säure schmeckt</strong>, steuern Temperatur, TA, Anstellgut und Zeit: wärmer, weicher, mehr Anstellgut, kürzer → mild (Milchsäure);
-                            kühler, fester, weniger Anstellgut, länger → herb (Essigsäure). Die Skalen sind eine Schätzung, kein Messwert.
+                            Bei Mischbroten den Weizenanteil eigens berücksichtigen (ADB): z. B. Weizensauerteig oder Poolish für den Weizen,
+                            Roggensauerteig für den Roggen. Der Roggensauer bringt herzhaftes Aroma und Frischhaltung, der Weizensauer macht mild und locker.
                         </p>
                     }
                     else if (bt is BreadType.Roggenbrot or BreadType.Roggenmischbrot or BreadType.Mischbrot)
                     {
                         <p class="warnings">Bei diesem Roggenanteil braucht der Teig Säure – ohne Sauerteig wird die Krume klitschig.</p>
                     }
+
+                    <FlavorPanel Profile="profile" />
+                    <p class="hint">
+                        Die Anzeige rechnet mit dem <strong>ganzen Brot</strong>: Sauerteig(e) und alle Mehle der Mischung (auch im Hauptteig).
+                        <strong>Säure:</strong> Versäuerung, Getreide (Roggen säuert stärker), Mehltyp und Reife – dunkle Mehle und Vollkorn bilden mehr Säure,
+                        puffern sie aber und schmecken milder (ADB). <strong>Säurecharakter:</strong> vor allem die Temperatur (wirkt stärker als die TA),
+                        dann Festigkeit und Standzeit: kühler und fester → mehr Essigsäure, wärmer und weicher → mehr Milchsäure.
+                        Den Geschmack steuerst du über die Werte oben – die Anzeige zeigt nur die Wirkung.
+                    </p>
                     break;
 
                 case 4:
@@ -320,7 +342,11 @@ else
                                 <label>Mehl (% vom Gesamtmehl) <input type="number" min="0" max="100" @bind="_d.PoolishPercent" /></label>
                                 <label>Hefe (% vom Poolish-Mehl) <input type="number" min="0" max="5" step="0.05" @bind="_d.PoolishYeastPercent" /></label>
                             </div>
-                            <p class="hint">0,1–0,5 % Hefe, 12–16 h bei ca. 20 °C. Aroma, Frischhaltung, offenporige Krume.</p>
+                            <p class="hint">
+                                Fachlich (GMF): mind. 30 % des Mehls, 0,5–1 % Hefe. Lange Führung über Nacht: 0,1–0,3 %.
+                                Faustwert bei ca. 20–22 °C: <strong>@Fmt.N(Planning.PoolishHours(_d.PoolishYeastPercent)) h</strong>.
+                                Aroma, Frischhaltung, offenporige Krume.
+                            </p>
                         }
                     </section>
 
@@ -335,7 +361,10 @@ else
                                 <label>Mehl (% vom Gesamtmehl) <input type="number" min="0" max="100" @bind="_d.ScaldPercent" /></label>
                                 <label>Wasser : Mehl <input type="number" min="0.5" max="5" step="0.1" @bind="_d.ScaldWaterRatio" /></label>
                             </div>
-                            <p class="hint">Kochendes Wasser 1 : 1 bis 1 : 3, mind. 4 h quellen. Macht das Brot saftig und länger frisch.</p>
+                            <p class="hint">
+                                Fachlich (GMF): Mehl/Schrot : kochendes Wasser 1 : 1, das Brühstück hat dann ca. 55–60 °C, 3–6 h verkleistern lassen.
+                                Kochstück (gekocht) mind. 1 : 3. Macht das Brot saftig und länger frisch.
+                            </p>
                         }
                     </section>
 
@@ -350,7 +379,7 @@ else
                                 <label>Saaten (% vom Gesamtmehl) <input type="number" min="0" max="60" @bind="_d.SoakerPercent" /></label>
                                 <label>Wasser : Saaten <input type="number" min="0" max="3" step="0.1" @bind="_d.SoakerWaterRatio" /></label>
                             </div>
-                            <p class="hint">Saaten 10–30 %, mit kaltem Wasser ca. 1 : 1, 8–12 h. So ziehen sie dem Teig kein Wasser.</p>
+                            <p class="hint">Fachlich (GMF): 1 : 1 mit kaltem Wasser, unter 20 °C, 14–18 h. Saaten 10–30 %. So ziehen sie dem Teig kein Wasser.</p>
                         }
                     </section>
 
@@ -393,11 +422,16 @@ else
 
                 case 6:
                     var hasPre = result.Stages.Any(x => x.Type != StageType.Hauptteig);
-                    var water = Planning.WaterTemperature(_d.Temperatures, hasPre);
-                    var waterWarn = Planning.WaterTemperatureWarning(water);
+                    var water = Planning.WaterTemperature(result.Stages, _d.Temperatures);
+                    var waterRule = Planning.WaterTemperatureRule(_d.Temperatures, hasPre);
+                    var waterWarn = water is double wv ? Planning.WaterTemperatureWarning(wv) : null;
+                    var doughRange = Planning.TargetDoughTempRange(bt);
                     <h2>7 · Temperaturen</h2>
                     <div class="form-grid">
-                        <label>Zielteigtemperatur (°C) <input type="number" min="15" max="35" step="0.5" @bind="_d.Temperatures.TargetDoughC" /></label>
+                        <label>Zielteigtemperatur (°C)
+                            <input type="number" min="15" max="35" step="0.5" @bind="_d.Temperatures.TargetDoughC" />
+                            <span class="spec-range @(doughRange.Contains(_d.Temperatures.TargetDoughC) ? "" : "bad")">@Names.Of(bt): @SourdoughGuide.RangeText(doughRange) °C</span>
+                        </label>
                         <label>Mehltemperatur (°C) <input type="number" min="0" max="35" step="0.5" @bind="_d.Temperatures.FlourC" /></label>
                         @if (hasPre)
                         {
@@ -406,8 +440,15 @@ else
                         <label>Erwärmung beim Kneten (°C) <input type="number" min="0" max="15" step="0.5" @bind="_d.Temperatures.KneadWarmingC" /></label>
                     </div>
                     <div class="result-box">
-                        Schüttwasser: <strong class="big-number">@Fmt.N(water) °C</strong>
-                        <span class="muted small-text">(@(hasPre ? "3 × Teigtemp. − Mehl − Vorstufen" : "2 × Teigtemp. − Mehl") − Knet-Erwärmung)</span>
+                        @if (water is double wt)
+                        {
+                            <span>Schüttwasser: <strong class="big-number">@Fmt.N(wt) °C</strong></span>
+                            <span class="muted small-text">Mischrechnung aus allen Teilen (Bäcker-Faustregel ergäbe @Fmt.N(waterRule) °C)</span>
+                        }
+                        else
+                        {
+                            <span>Der Hauptteig enthält kein Wasser – keine Schüttwassertemperatur nötig.</span>
+                        }
                     </div>
                     if (waterWarn != null)
                     {
@@ -417,9 +458,13 @@ else
                         <button class="btn tiny" @onclick="ResetTemperatures">Richtwerte für @Names.Of(bt)</button>
                     </div>
                     <p class="hint">
-                        Zielteigtemperatur: Weizen 24–26 °C · Dinkel 24–25 °C · Roggen/Roggenmisch 27–30 °C.
-                        Die Knetmaschine erwärmt den Teig: Roggen nur mischen (ca. 1 °C), Weizen auskneten (3–6 °C).
-                        Mehl- und Vorstufentemperatur entsprechen meist der Raumtemperatur.
+                        Zielteigtemperatur (Europa-Lehrmittel): Roggenbrot 28–30 °C · Roggenmischbrot 26–28 °C · Weizenmischbrot 24–26 °C ·
+                        Weizen 22–24 °C (max. 26 °C). IREKS: bei Mischbroten ab 28 °C riskant.
+                        Die Schüttwassertemperatur wird als Mischrechnung bestimmt: Jedes Teil (Mehl, Sauerteig, Vorstufen) bringt seine Wärme
+                        mit, gewichtet nach Gewicht und Wärmekapazität (Wasser speichert gut 2,5-mal so viel Wärme wie Mehl).
+                        Die Faustregel „2× bzw. 3× Teigtemperatur“ gewichtet alles gleich und rechnet bei weichen Roggenteigen zu warm.
+                        Knet-Erwärmung: von Hand ca. 0–1 °C, Roggen in der Maschine nur mischen (ca. 1 °C), Weizen auskneten (3–6 °C).
+                        Mehl- und Vorstufentemperatur entsprechen meist der Raumtemperatur – ein Thermometer im Sauerteig lohnt sich.
                     </p>
                     break;
 
@@ -445,7 +490,8 @@ else
                         <button class="btn tiny" @onclick="ResetProcess">Richtwerte für @Names.Of(bt)</button>
                     </div>
                     <p class="hint">
-                        Roggen: kurz mischen, 20–45 min Teigruhe, Stückgare 45–75 min bis Risse sichtbar.
+                        Roggen: kurz mischen, Teigruhe Roggenbrot 0–10 min, Roggenmischbrot 10–20 min (Akademie Weinheim, Schapfenmühle),
+                        Stückgare 50–75 min bis Risse sichtbar.
                         Weizen: auskneten, Stockgare 1–3 h mit Dehnen &amp; Falten (oder 12–48 h kalt bei 4–6 °C), Stückgare 45–90 min, Fingerprobe.
                     </p>
                     break;
@@ -493,7 +539,7 @@ else
                         @foreach (var w in result.Warnings) { <li>@w</li> }
                     </ul>
                 }
-                <div class="taste-chip block">Geschmack: <strong>@SourdoughGuide.Profile(_d).Summary</strong></div>
+                <FlavorPanel Profile="SourdoughGuide.Profile(_d)" Compact="true" />
                 <KeyFigures Analysis="analysis" ShowWarnings="false" />
                 <StageList Stages="result.Stages" Analysis="analysis" />
             </div>
@@ -505,11 +551,10 @@ else
     [Parameter] public Guid? Id { get; set; }
 
     private static readonly string[] StepTitles = { "Ziel", "Mehl", "TA", "Sauerteig", "Vorstufen", "Salz & Co.", "Temperatur", "Ablauf", "Backen", "Ergebnis" };
-    private static readonly SourdoughMethod[] Methods =
-    {
-        SourdoughMethod.Einstufig, SourdoughMethod.FallendeTemperatur, SourdoughMethod.BerlinerKurzsauer,
-        SourdoughMethod.DetmolderDreistufig, SourdoughMethod.Eigene,
-    };
+    private IEnumerable<SourdoughMethod> MethodChoices =>
+        _d != null && !SourdoughGuide.Offered.Contains(_d.SourdoughMethod)
+            ? SourdoughGuide.Offered.Prepend(_d.SourdoughMethod)
+            : SourdoughGuide.Offered;
     private static readonly IngredientKind[] FlourKinds = { IngredientKind.Mehl };
     private static readonly IngredientKind[] StarterKinds = { IngredientKind.Anstellgut };
     private static readonly IngredientKind[] SeedKinds = { IngredientKind.Saaten, IngredientKind.Sonstiges };
@@ -563,7 +608,7 @@ else
                 new FlourPart { Flour = rye, Percent = 70 },
                 new FlourPart { Flour = wheat, Percent = 30 },
             },
-            Ta = 172,
+            Ta = 174,
             SourdoughFlour = rye.Clone(),
             AcidificationPercent = 35,
             Water = Store.Default(IngredientKind.Fluessigkeit, SeedData.WaterId, SeedData.Water),
@@ -580,7 +625,7 @@ else
     {
         if (_d == null) return;
         _d.SourdoughMethod = method;
-        if (method == SourdoughMethod.Eigene) return;   // aktuelle Werte behalten
+        if (SourdoughGuide.Spec(method) == null) return;   // „Eigene“ / alte Vorlage: aktuelle Werte behalten
         var (stages, starter) = SourdoughGuide.Preset(method);
         _d.SourStages = stages;
         _d.StarterPercent = starter;
@@ -640,7 +685,7 @@ else
         st.Ta = ta;
         if (ta >= 180)
         {
-            st.TemperatureC = 26; st.Hours = 10; st.HoursNote = "8–12 h";
+            st.TemperatureC = 26; st.Hours = 12; st.HoursNote = "10–14 h";
             _d.Second.StarterPercent = 10;
         }
         else
@@ -650,18 +695,16 @@ else
         }
     }
 
-    private void ApplyFlavor()
+    /// <summary>
+    /// Fachwert Versäuerung (% vom Gesamtmehl): Roggensauer → versäuerter Anteil des Roggens × Roggenanteil,
+    /// sonst Mitte des Richtwerts der Brotart.
+    /// </summary>
+    private double SuggestedAcidification(double ryeShare, double minRyePercent, ValueRange range)
     {
-        if (_d == null || _d.SourStages.Count != 1) return;
-        var s = SourdoughGuide.Suggest(_d.FlavorLevel);
-        var stage = _d.SourStages[0];
-        stage.TemperatureC = s.TemperatureC;
-        stage.TemperatureNote = string.Empty;
-        stage.Ta = s.Ta;
-        stage.Hours = s.Hours;
-        stage.HoursNote = string.Empty;
-        _d.StarterPercent = s.StarterPercent;
-        _d.SourdoughMethod = SourdoughMethod.Eigene;
+        var flour = _d?.ResolveSourdoughFlour();
+        if (flour?.Grain == Grain.Roggen && ryeShare >= 0.1)
+            return Math.Round(minRyePercent * ryeShare);
+        return Math.Round(range.Mid);
     }
 
     private static Ingredient GenericFlour() => new() { Name = "Mehl", Kind = IngredientKind.Mehl, FlourFraction = 1 };

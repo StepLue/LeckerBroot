@@ -131,7 +131,7 @@ else
             <label>Temperatur Vorstufen (°C) <input type="number" min="0" max="40" step="0.5" @bind="_recipe.Temperatures.PreDoughC" /></label>
             <label>Erwärmung beim Kneten (°C) <input type="number" min="0" max="15" step="0.5" @bind="_recipe.Temperatures.KneadWarmingC" /></label>
         </div>
-        <p class="small-text">Schüttwasser ca. <strong>@Fmt.N(Planning.WaterTemperature(_recipe.Temperatures, _recipe.Stages.Any(x => x.Type != StageType.Hauptteig))) °C</strong></p>
+        <p class="small-text">Schüttwasser ca. <strong>@(Planning.WaterTemperature(_recipe.Stages, _recipe.Temperatures) is double wt ? Fmt.N(wt) + " °C" : "–")</strong> <span class="muted">(Mischrechnung)</span></p>
     </section>
 
     <div class="view-grid even">

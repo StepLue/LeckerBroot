@@ -49,5 +49,5 @@
 
     private double? WaterTemp => Recipe.Temperatures == null || Recipe.Temperatures.TargetDoughC <= 0
         ? null
-        : Planning.WaterTemperature(Recipe.Temperatures, Recipe.Stages.Any(s => s.Type != StageType.Hauptteig));
+        : Planning.WaterTemperature(Recipe.Stages, Recipe.Temperatures);
 }

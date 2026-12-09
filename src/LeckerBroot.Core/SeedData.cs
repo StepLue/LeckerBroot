@@ -60,7 +60,7 @@ public static class SeedData
         new() { Id = Guid.Parse("6f0b0c1e-0001-4000-8000-000000000016"), Name = "Butter", Kind = IngredientKind.Sonstiges },
     };
 
-    /// <summary>Beispiel aus der Planung: Roggenmischbrot 70/30, 35 % Versäuerung, TA 170.</summary>
+    /// <summary>Beispiel aus der Planung: Roggenmischbrot 70/30, 35 % Versäuerung (ca. 50 % des Roggens), TA 174, Detmolder Einstufen.</summary>
     public static RecipeDesign ExampleDesign(List<Ingredient> db)
     {
         Ingredient Find(Guid id) => (db.FirstOrDefault(i => i.Id == id) ?? throw new InvalidOperationException("Zutat fehlt")).Clone();
@@ -78,15 +78,15 @@ public static class SeedData
                 new FlourPart { Flour = rye, Percent = 70 },
                 new FlourPart { Flour = Find(Wheat1050Id), Percent = 30 },
             },
-            Ta = 170,
+            Ta = 174,
             UseSourdough = true,
             SourdoughFlour = rye.Clone(),
             AcidificationPercent = 35,
-            SourdoughTa = 200,
+            SourdoughTa = 180,
             SourdoughMethod = SourdoughMethod.Einstufig,
             SourStages = SourdoughGuide.Preset(SourdoughMethod.Einstufig).Stages,
-            StarterPercent = 10,
-            SaltPercent = 2,
+            StarterPercent = 7,
+            SaltPercent = 1.9,
             Water = Find(WaterId),
             Salt = Find(SaltId),
             Yeast = Find(FreshYeastId),
@@ -113,8 +113,8 @@ public static class SeedData
         example.Tags = new() { "Beispiel" };
         foreach (var stage in example.Stages.Where(s => s.Type == StageType.Hauptteig))
         {
-            stage.Duration = "Teigruhe 20–30 min, Stückgare 45–75 min";
-            stage.Temperature = "Teigtemperatur 27–30 °C";
+            stage.Duration = "Teigruhe 10–20 min, Stückgare 50–75 min";
+            stage.Temperature = "Teigtemperatur 26–28 °C";
         }
         data.Recipes.Add(example);
         return data;

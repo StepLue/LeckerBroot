@@ -31,7 +31,7 @@ public class SecondSourdough
 
     public SourStage Stage { get; set; } = new()
     {
-        Name = "Weizensauerteig", SharePercent = 100, Ta = 200, TemperatureC = 26, Hours = 10, HoursNote = "8–12 h",
+        Name = "Weizensauerteig", SharePercent = 100, Ta = 200, TemperatureC = 26, Hours = 12, HoursNote = "10–14 h",
     };
 }
 
@@ -80,7 +80,7 @@ public class RecipeDesign
     /// <summary>Optionaler zweiter Sauerteig.</summary>
     public SecondSourdough Second { get; set; } = new();
 
-    /// <summary>Geschmacksregler 1 (sehr mild) bis 5 (sehr kräftig).</summary>
+    /// <summary>Früherer Geschmacksregler – wird nicht mehr verwendet, bleibt für ältere Sicherungen.</summary>
     public int FlavorLevel { get; set; } = 3;
 
     /// <summary>Mehl des ersten Sauerteigs (gewählt oder erstes Roggenmehl der Mischung).</summary>
@@ -113,16 +113,16 @@ public class RecipeDesign
     public bool UsePoolish { get; set; }
     public Ingredient? PoolishFlour { get; set; }
     /// <summary>Poolish-Mehl in % vom Gesamtmehl.</summary>
-    public double PoolishPercent { get; set; } = 20;
-    /// <summary>Hefe in % vom Poolish-Mehl.</summary>
-    public double PoolishYeastPercent { get; set; } = 0.2;
+    public double PoolishPercent { get; set; } = 30;
+    /// <summary>Hefe in % vom Poolish-Mehl (GMF: 0,5–1 %; lange Führung 0,1–0,3 %).</summary>
+    public double PoolishYeastPercent { get; set; } = 0.5;
 
     public bool UseScald { get; set; }
     public Ingredient? ScaldFlour { get; set; }
     /// <summary>Brühstück-Mehl/Schrot in % vom Gesamtmehl.</summary>
     public double ScaldPercent { get; set; } = 10;
-    /// <summary>Wasser : Mehl im Brühstück.</summary>
-    public double ScaldWaterRatio { get; set; } = 2;
+    /// <summary>Wasser : Mehl im Brühstück (GMF: 1 : 1).</summary>
+    public double ScaldWaterRatio { get; set; } = 1;
 
     public bool UseSoaker { get; set; }
     public Ingredient? SoakerSeeds { get; set; }
@@ -213,6 +213,7 @@ public static class RecipeDesigner
         r.TotalFlour = F;
         var waterTotal = F * (d.Ta - 100) / 100;
         var waterUsed = 0.0;
+        var saltUsed = 0.0;
 
         // Bereits in Vorstufen verbrauchtes Mehl je Mehlsorte
         var flourUsed = new Dictionary<Guid, double>();
@@ -280,6 +281,13 @@ public static class RecipeDesigner
                 st.Ingredients.Add(new StageIngredient { Ingredient = d.Water.Clone(), Grams = addWater });
                 if (i == 0)
                     st.Ingredients.Add(new StageIngredient { Ingredient = d.Starter.Clone(), Grams = starter });
+                if (s.SaltPercent > 0)
+                {
+                    var salt = stageFlour * s.SaltPercent / 100;
+                    saltUsed += salt;
+                    st.Ingredients.Add(new StageIngredient { Ingredient = d.Salt.Clone(), Grams = salt });
+                    st.Instructions += $" Das Salz ({Fmt.P(s.SaltPercent)} vom Mehl der Stufe) gleich mit einrühren – es zählt zum Salz des Teigs.";
+                }
                 r.Stages.Add(st);
                 previous = st.Name;
             }
@@ -330,16 +338,17 @@ public static class RecipeDesigner
             var pf = F * d.PoolishPercent / 100;
             var pw = pf; // TA 200
             var py = pf * d.PoolishYeastPercent / 100;
+            var ph = Planning.PoolishHours(d.PoolishYeastPercent);
             UseFlour(pFlour, pf);
             waterUsed += pw;
 
             var st = new Stage
             {
                 Name = "Poolish",
-                PlanHours = 14,
+                PlanHours = ph,
                 Type = StageType.Vorteig,
-                Duration = "12–16 h",
-                Temperature = "ca. 20 °C",
+                Duration = $"ca. {Fmt.N(ph)} h",
+                Temperature = "ca. 20–22 °C",
                 Instructions = "Hefe im Wasser auflösen, Mehl einrühren, abgedeckt reifen lassen.",
             };
             st.Ingredients.Add(new StageIngredient { Ingredient = pFlour.Clone(), Grams = pf });
@@ -364,9 +373,9 @@ public static class RecipeDesigner
                 Name = "Brühstück",
                 PlanHours = 4,
                 Type = StageType.Bruehstueck,
-                Duration = "mind. 4 h, besser über Nacht",
-                Temperature = "abkühlen lassen",
-                Instructions = "Mit kochendem Wasser übergießen, gut verrühren, abgedeckt quellen lassen.",
+                Duration = "3–6 h",
+                Temperature = "Brühstück ca. 55–60 °C, dann abkühlen",
+                Instructions = "Mit kochendem Wasser übergießen, gut verrühren (das Brühstück hat dann ca. 55–60 °C), abgedeckt verkleistern und abkühlen lassen.",
             };
             st.Ingredients.Add(new StageIngredient { Ingredient = bFlour.Clone(), Grams = bf });
             st.Ingredients.Add(new StageIngredient { Ingredient = d.Water.Clone(), Grams = bw });
@@ -382,12 +391,12 @@ public static class RecipeDesigner
             var st = new Stage
             {
                 Name = "Quellstück",
-                PlanHours = 10,
+                PlanHours = 16,
                 Type = StageType.Quellstueck,
                 WaterCountsToTa = false,
-                Duration = "8–12 h",
-                Temperature = "Raumtemperatur",
-                Instructions = "Saaten mit kaltem Wasser übergießen und abgedeckt quellen lassen.",
+                Duration = "14–18 h",
+                Temperature = "unter 20 °C (kühl)",
+                Instructions = "Saaten mit kaltem Wasser übergießen und abgedeckt kühl quellen lassen.",
             };
             st.Ingredients.Add(new StageIngredient { Ingredient = seeds.Clone(), Grams = qs });
             st.Ingredients.Add(new StageIngredient { Ingredient = d.Water.Clone(), Grams = qw });
@@ -419,8 +428,11 @@ public static class RecipeDesigner
         if (mainWater > 0.05)
             main.Ingredients.Add(new StageIngredient { Ingredient = d.Water.Clone(), Grams = mainWater });
 
-        if (d.SaltPercent > 0)
-            main.Ingredients.Add(new StageIngredient { Ingredient = d.Salt.Clone(), Grams = F * d.SaltPercent / 100 });
+        var mainSalt = F * Math.Max(0, d.SaltPercent) / 100 - saltUsed;
+        if (mainSalt < -0.5)
+            r.Warnings.Add($"Im Salzsauer stecken {Fmt.G(saltUsed)} Salz – mehr als die {Fmt.P(d.SaltPercent)} Salz des ganzen Teigs. Salz in Schritt 6 erhöhen.");
+        if (mainSalt > 0.05)
+            main.Ingredients.Add(new StageIngredient { Ingredient = d.Salt.Clone(), Grams = mainSalt });
         if (d.YeastPercent > 0)
             main.Ingredients.Add(new StageIngredient { Ingredient = d.Yeast.Clone(), Grams = F * d.YeastPercent / 100 });
         foreach (var e in d.Extras.Where(e => e.Percent > 0))
@@ -473,7 +485,7 @@ public static class RecipeDesigner
             parts.Add("Mehl und Wasser des Hauptteigs 30–60 min verquellen lassen (Autolyse), dann die übrigen Zutaten zugeben.");
         parts.Add("Alle Vorstufen und Zutaten zu einem Teig verarbeiten.");
         parts.Add(rye
-            ? "Roggenbetont: nur mischen (ca. 5–8 min langsam), nicht auskneten."
+            ? "Roggenbetont: nur mischen (ca. 5–8 min langsam), nicht auskneten. Schüttwasser nicht direkt auf den Sauerteig gießen."
             : "Weizenbetont: langsam mischen, dann auskneten bis zum Glutenfenster.");
         return string.Join(" ", parts);
     }

@@ -1,0 +1,94 @@
+@* Erwarteter Geschmack des ganzen Brotes – nur Anzeige, ändert keine Werte. *@
+
+<div class="flavor @(Compact ? "compact" : "")">
+    @if (!Compact)
+    {
+        <div class="flavor-title">Erwarteter Geschmack des Brotes <span class="muted small-text">(Schätzung aus Sauerteig und allen Mehlen)</span></div>
+    }
+
+    <div class="flavor-scale">
+        <span class="flavor-label">Säure</span>
+        <div class="flavor-bar acid" title="Säuremenge abzüglich Pufferwirkung der Mehle">
+            @if (Profile.HasSourdough)
+            {
+                <span class="flavor-marker" style="left: @SourdoughGuide.Css(Profile.Acidity * 100)%"></span>
+            }
+        </div>
+        <strong class="flavor-value">@Profile.AcidityText</strong>
+    </div>
+    @if (!Compact)
+    {
+        <div class="flavor-ends"><span>kaum</span><span>sehr sauer</span></div>
+    }
+
+    @if (Profile.HasSourdough)
+    {
+        <div class="flavor-scale">
+            <span class="flavor-label">Säurecharakter</span>
+            <div class="flavor-bar" title="Milchsäure ↔ Essigsäure: vor allem Temperatur, dann TA und Standzeit">
+                <span class="flavor-marker" style="left: @SourdoughGuide.Css(Profile.Character * 100)%"></span>
+            </div>
+            <strong class="flavor-value">@Profile.CharacterText</strong>
+        </div>
+        if (!Compact)
+        {
+            <div class="flavor-ends"><span>mild, milchsauer</span><span>herb, essigsauer</span></div>
+        }
+    }
+
+    <div class="flavor-scale">
+        <span class="flavor-label">Mehlaroma</span>
+        <div class="flavor-bar aroma" title="Roggenanteil, Vollkorn und dunkle Mehltypen der ganzen Mischung">
+            @if (Profile.HasFlours)
+            {
+                <span class="flavor-marker" style="left: @SourdoughGuide.Css(Profile.Aroma * 100)%"></span>
+            }
+        </div>
+        <strong class="flavor-value">@Profile.AromaText</strong>
+    </div>
+    @if (!Compact)
+    {
+        <div class="flavor-ends"><span>hell, mild</span><span>kräftig, herzhaft</span></div>
+
+        if (Profile.Contributions.Count > 1)
+        {
+            <div class="small-text muted">
+                Anteil an der Säure:
+                @foreach (var c in Profile.Contributions)
+                {
+                    <span class="contrib">@c.Name @Fmt.P(Math.Round(c.AcidSharePercent))</span>
+                }
+            </div>
+        }
+
+        if (Profile.Notes.Count > 0)
+        {
+            <ul class="flavor-notes">
+                @foreach (var n in Profile.Notes)
+                {
+                    <li>@n</li>
+                }
+            </ul>
+        }
+
+        if (Profile.Hints.Count > 0)
+        {
+            <div class="flavor-hints">
+                <div class="small-text"><strong>Was wäre, wenn …</strong> <span class="muted">(nur zur Orientierung – es wird nichts verändert)</span></div>
+                <table class="hint-table">
+                    <tbody>
+                        @foreach (var h in Profile.Hints)
+                        {
+                            <tr><td>@h.Change</td><td class="arrow">→</td><td>@h.Effect</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public FlavorProfile Profile { get; set; } = new();
+    [Parameter] public bool Compact { get; set; }
+}
