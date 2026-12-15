@@ -14,17 +14,29 @@ public class ExtraPart
     public double Percent { get; set; }
 }
 
-/// <summary>Optionaler zweiter Sauerteig, z. B. ein Weizensauerteig neben dem Roggensauerteig.</summary>
+/// <summary>
+/// Vorstufe für den Weizenanteil: Weizensauerteig, Poolish oder Biga (früher „zweiter Sauerteig“).
+/// Der Klassenname und die Eigenschaftsnamen bleiben, damit ältere Sicherungen weiter laden.
+/// </summary>
 public class SecondSourdough
 {
     public bool Use { get; set; }
+
+    /// <summary>Art der Vorstufe. Fehlt der Wert (ältere Sicherung), bleibt es ein Weizensauerteig.</summary>
+    public WheatPreKind Kind { get; set; } = WheatPreKind.Weizensauer;
+
     public Ingredient? Flour { get; set; }
 
-    /// <summary>Versäuerung dieses Sauerteigs in % vom Gesamtmehl.</summary>
+    /// <summary>Mehl der Vorstufe in % vom Gesamtmehl (beim Weizensauerteig = seine Versäuerung).</summary>
     public double AcidificationPercent { get; set; } = 15;
 
-    /// <summary>Anstellgut in % vom Mehl dieses Sauerteigs.</summary>
+    /// <summary>Anstellgut in % vom Mehl (nur Weizensauerteig).</summary>
     public double StarterPercent { get; set; } = 10;
+
+    /// <summary>Hefe in % vom Mehl der Vorstufe (nur Poolish und Biga).</summary>
+    public double YeastPercent { get; set; } = 0.5;
+
+    public bool IsSour => Kind == WheatPreKind.Weizensauer;
 
     /// <summary>Anstellgut (null = gleiches wie beim ersten Sauerteig).</summary>
     public Ingredient? Starter { get; set; }
@@ -203,9 +215,13 @@ public static class RecipeDesigner
         var k = d.Ta / 100
               + (Math.Max(0, d.SaltPercent) + Math.Max(0, d.YeastPercent) + d.Extras.Sum(e => Math.Max(0, e.Percent))) / 100;
         if (d.UseSourdough && !include) k += v * asg;
-        var v2 = d.UseSourdough && d.Second.Use ? Math.Max(0, d.Second.AcidificationPercent) / 100 : 0;
-        var asg2 = Math.Max(0, d.Second.StarterPercent) / 100;
-        if (v2 > 0 && !include) k += v2 * asg2;
+        // Vorstufe für den Weizenanteil – unabhängig vom Roggensauerteig (Poolish auch im reinen Hefebrot)
+        var pre = d.Second;
+        var v2 = pre.Use ? Math.Max(0, pre.AcidificationPercent) / 100 : 0;
+        var asg2 = pre.IsSour ? Math.Max(0, pre.StarterPercent) / 100 : 0;
+        var yeast2 = pre.IsSour ? 0 : Math.Max(0, pre.YeastPercent) / 100;
+        if (v2 > 0 && pre.IsSour && !include) k += v2 * asg2;
+        if (v2 > 0 && !pre.IsSour) k += v2 * yeast2;
         if (d.UsePoolish) k += d.PoolishPercent / 100 * d.PoolishYeastPercent / 100;
         if (d.UseSoaker) k += d.SoakerPercent / 100 * (1 + d.SoakerWaterRatio);
 
@@ -293,39 +309,51 @@ public static class RecipeDesigner
             }
         }
 
-        // --- Schritt 4b: zweiter Sauerteig ---
+        // --- Schritt 4b: Vorstufe für den Weizenanteil (Weizensauerteig, Poolish, Biga) ---
         if (v2 > 0)
         {
-            var sec = d.Second;
+            var preName = WheatPreGuide.Name(pre.Kind);
             var flour2 = d.ResolveSecondFlour() ?? flours[0].Flour;
             if (!InMix(flour2))
-                r.Warnings.Add($"Das Mehl des zweiten Sauerteigs „{flour2.Name}“ ist nicht in der Mehlmischung – bitte in Schritt 2 aufnehmen.");
-            var starter2Ing = sec.Starter ?? d.Starter;
+                r.Warnings.Add($"Das Mehl der Vorstufe „{preName}“ („{flour2.Name}“) ist nicht in der Mehlmischung – bitte in Schritt 2 aufnehmen.");
+            else if (flour2.Grain == Grain.Roggen)
+                r.Warnings.Add($"Die Vorstufe „{preName}“ ist mit Roggenmehl angesetzt – sie ist für den Weizenanteil gedacht, den Roggen versäuert der Roggensauerteig.");
             var sf2 = F * v2;
-            var sw2 = sf2 * (sec.Stage.Ta - 100) / 100;
-            var starter2 = sf2 * asg2;
+            var sw2 = sf2 * (pre.Stage.Ta - 100) / 100;
             var add2Flour = sf2;
             var add2Water = sw2;
-            if (include)
-            {
-                add2Flour -= starter2 * starter2Ing.FlourFraction;
-                add2Water -= starter2 * starter2Ing.WaterFraction;
-            }
             UseFlour(flour2, sf2);
             waterUsed += sw2;
 
             var st2 = new Stage
             {
-                Name = string.IsNullOrWhiteSpace(sec.Stage.Name) ? "Sauerteig 2" : sec.Stage.Name,
-                Type = StageType.Sauerteig,
-                Duration = sec.Stage.DurationText,
-                Temperature = sec.Stage.TemperatureText,
-                PlanHours = sec.Stage.Hours,
-                Instructions = $"Alle Zutaten verrühren (TA {Fmt.N(sec.Stage.Ta)}), abgedeckt reifen lassen.",
+                Name = string.IsNullOrWhiteSpace(pre.Stage.Name) ? preName : pre.Stage.Name,
+                Type = pre.IsSour ? StageType.Sauerteig : StageType.Vorteig,
+                Duration = pre.Stage.DurationText,
+                Temperature = pre.Stage.TemperatureText,
+                PlanHours = pre.Stage.Hours,
+                Instructions = WheatPreGuide.Instructions(pre),
             };
-            st2.Ingredients.Add(new StageIngredient { Ingredient = flour2.Clone(), Grams = add2Flour });
-            st2.Ingredients.Add(new StageIngredient { Ingredient = d.Water.Clone(), Grams = add2Water });
-            st2.Ingredients.Add(new StageIngredient { Ingredient = starter2Ing.Clone(), Grams = starter2 });
+
+            if (pre.IsSour)
+            {
+                var starter2Ing = pre.Starter ?? d.Starter;
+                var starter2 = sf2 * asg2;
+                if (include)
+                {
+                    add2Flour -= starter2 * starter2Ing.FlourFraction;
+                    add2Water -= starter2 * starter2Ing.WaterFraction;
+                }
+                st2.Ingredients.Add(new StageIngredient { Ingredient = flour2.Clone(), Grams = add2Flour });
+                st2.Ingredients.Add(new StageIngredient { Ingredient = d.Water.Clone(), Grams = add2Water });
+                st2.Ingredients.Add(new StageIngredient { Ingredient = starter2Ing.Clone(), Grams = starter2 });
+            }
+            else
+            {
+                st2.Ingredients.Add(new StageIngredient { Ingredient = flour2.Clone(), Grams = add2Flour });
+                st2.Ingredients.Add(new StageIngredient { Ingredient = d.Water.Clone(), Grams = add2Water });
+                st2.Ingredients.Add(new StageIngredient { Ingredient = d.Yeast.Clone(), Grams = sf2 * yeast2 });
+            }
             r.Stages.Add(st2);
         }
 

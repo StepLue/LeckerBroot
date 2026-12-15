@@ -372,8 +372,7 @@ public static class SourdoughGuide
     public static List<SourInput> Inputs(RecipeDesign d)
     {
         var list = new List<SourInput>();
-        if (!d.UseSourdough) return list;
-        if (d.AcidificationPercent > 0)
+        if (d.UseSourdough && d.AcidificationPercent > 0)
         {
             var stages = d.EffectiveSourStages();
             var flour = d.ResolveSourdoughFlour();
@@ -381,10 +380,11 @@ public static class SourdoughGuide
             if (flour != null) name += $" – {Names.Display(flour)}";
             list.Add(new SourInput { Name = name, Flour = flour, AcidificationPercent = d.AcidificationPercent, Stages = stages, StarterPercent = d.StarterPercent });
         }
-        if (d.Second.Use && d.Second.AcidificationPercent > 0)
+        // Nur ein Weizensauerteig trägt zur Säure bei; Poolish und Biga erscheinen als Hinweis.
+        if (d.Second.Use && d.Second.IsSour && d.Second.AcidificationPercent > 0)
         {
             var flour = d.ResolveSecondFlour();
-            var name = string.IsNullOrWhiteSpace(d.Second.Stage.Name) ? "Sauerteig 2" : d.Second.Stage.Name;
+            var name = string.IsNullOrWhiteSpace(d.Second.Stage.Name) ? WheatPreGuide.Name(d.Second.Kind) : d.Second.Stage.Name;
             if (flour != null) name += $" – {Names.Display(flour)}";
             list.Add(new SourInput { Name = name, Flour = flour, AcidificationPercent = d.Second.AcidificationPercent, Stages = new List<SourStage> { d.Second.Stage }, StarterPercent = d.Second.StarterPercent });
         }
@@ -449,8 +449,11 @@ public static class SourdoughGuide
             profile.Notes.Add("Der hohe Weizen-/Dinkelanteil im Hauptteig macht das Brot heller und milder im Aroma.");
         if (d.UseScald)
             profile.Notes.Add("Brühstück: saftiger, leicht süßlich, verlängert die Frischhaltung.");
-        if (d.UsePoolish)
+        var preKind = d.Second.Use && d.Second.AcidificationPercent > 0 ? d.Second.Kind : (WheatPreKind?)null;
+        if (d.UsePoolish || preKind == WheatPreKind.Poolish)
             profile.Notes.Add("Poolish: mehr Weizenaroma, feine Säure, offenere Krume.");
+        if (preKind == WheatPreKind.Biga)
+            profile.Notes.Add("Biga: kräftiges, leicht nussiges Weizenaroma und mehr Teigstand.");
         if (d.UseSoaker)
             profile.Notes.Add("Saaten bringen nussige Röstaromen.");
         return profile;

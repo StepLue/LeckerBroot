@@ -13,6 +13,7 @@ src/LeckerBroot.Core/            Rechenlogik – unabhängig von der Oberfläche
     RecipeCalculator.cs          Kennzahlen: Gesamtmehl, TA, Versäuerung, Bäcker-%, Hinweise
     RecipeDesigner.cs            Rezept-Assistent Schritte 1–6 → Grammangaben je Stufe
     SourdoughGuide.cs            Fachvorlagen der Führungen, Geschmacksanzeige, Reifezeit-Faustwert
+    WheatPreGuide.cs             Vorstufe für den Weizenanteil: Poolish, Biga, Weizensauer, Vorschlag je Brotart
     SeedData.cs                  Startzutaten + Beispielrezept
 src/LeckerBroot.App/             Oberfläche
     Pages/                       Start, Rezepte, Rezeptansicht, Bearbeiten, Assistent, Zutaten, Sicherung
@@ -47,7 +48,11 @@ Beim ersten Start legt die App die Grundzutaten und das Beispielrezept „Roggen
 - **Versäuerung bezieht sich auf das Gesamtmehl.**
 - Anstellgut zählt standardmäßig *nicht* zu Gesamtmehl/TA (umschaltbar unter „Zutaten“).
 - Wasser im Quellstück zählt nicht zur TA, Wasser im Brühstück schon.
-- Zweiter Sauerteig (optional, z. B. Weizensauerteig): eigene Versäuerung in % vom Gesamtmehl; die Gesamtversäuerung ist die Summe beider.
+- Vorstufe für den Weizenanteil (Schritt 4, optional, auch ohne Roggensauerteig): Poolish, Biga oder Weizensauerteig.
+  Mehl in % vom Gesamtmehl, höchstens der Weizen-/Dinkelanteil der Mischung. Vorschlag je Brotart (bei Roggenbrot kaum sinnvoll).
+  Dosierung 10–25 % (Weizenbrot 20–40 %) ist ein Erfahrungswert. Poolish/Biga: Hefe in % vom Mehl der Vorstufe;
+  Weizensauerteig: Anstellgut, seine Menge zählt zur Gesamtversäuerung. Nur der Weizensauerteig geht in die Säureanzeige ein.
+  Ältere Rezepte: der Poolish aus Schritt 5 wird beim Öffnen im Assistenten zur Vorstufe (Daten bleiben im Feld `Second`).
 - Mehrstufige Sauerteige: Anteile beziehen sich auf das gesamte Sauerteigmehl, das Anstellgut kommt in die erste Stufe.
 - Geschmack wird nur **angezeigt**, nicht eingestellt (ganzes Brot inkl. Hauptteigmehle):
   Säure = Σ Versäuerung × Getreidefaktor (Roggen 1, Dinkel 0,7, Weizen 0,6) × Mehltyp (Typ 405 = 0,8 … Vollkorn 1,2) × Reife,

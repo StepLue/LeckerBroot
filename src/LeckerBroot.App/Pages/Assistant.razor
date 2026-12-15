@@ -130,7 +130,9 @@ else
                     var minRye = Guidelines.MinRyeAcidificationPercent(analysis.RyeShare, shortWarm);
                     var suggestAcid = SuggestedAcidification(analysis.RyeShare, minRye, acid);
                     var showSalt = stages.Any(x => x.SaltPercent > 0) || _d.SourdoughMethod == SourdoughMethod.MonheimerSalzsauer;
-                    <h2>4 · Sauerteig</h2>
+                    var wheatAdvice = WheatPreGuide.Advice(_d);
+                    var wheatSharePct = WheatPreGuide.WheatSharePercent(_d);
+                    <h2>4 · Sauerteig &amp; Weizenvorstufe</h2>
                     <label class="check"><input type="checkbox" @bind="_d.UseSourdough" /> mit Sauerteig</label>
                     if (_d.UseSourdough)
                     {
@@ -278,45 +280,84 @@ else
                                 }
                             }
                         </ul>
-
-                        <h3>Zweiter Sauerteig</h3>
-                        <div class="flavor">
-                            <label class="check"><input type="checkbox" @bind="_d.Second.Use" @bind:after="SecondToggled" /> zusätzlich einen zweiten Sauerteig führen (z. B. Weizensauerteig)</label>
-                            @if (_d.Second.Use)
-                            {
-                                <div class="form-grid">
-                                    <label>Name <input @bind="_d.Second.Stage.Name" /></label>
-                                    <label class="wide">Mehl
-                                        <IngredientSelect Value="_d.Second.Flour" ValueChanged="ing => _d.Second.Flour = ing" Only="MixFlours" Placeholder="– Mehl aus der Mischung wählen –" />
-                                    </label>
-                                    <label>Versäuerung (% Gesamtmehl) <input type="number" min="0" max="60" step="1" @bind="_d.Second.AcidificationPercent" /></label>
-                                    <label>Anstellgut (% vom Mehl) <input type="number" min="0" max="100" step="1" @bind="_d.Second.StarterPercent" /></label>
-                                    <label>Anstellgut
-                                        <IngredientSelect Value="_d.Second.Starter ?? _d.Starter" ValueChanged="ing => _d.Second.Starter = ing" Kinds="StarterKinds" />
-                                    </label>
-                                    <label>TA <input type="number" min="100" max="300" step="5" @bind="_d.Second.Stage.Ta" /></label>
-                                    <label>°C <input type="number" min="0" max="45" step="1" @bind="_d.Second.Stage.TemperatureC" /></label>
-                                    <label>Std. <input type="number" min="0" max="72" step="0.5" @bind="_d.Second.Stage.Hours" @bind:after="() => _d.Second.Stage.HoursNote = string.Empty" /></label>
-                                </div>
-                                <div class="actions">
-                                    <button class="btn tiny" @onclick="() => SecondPreset(200)">flüssig (TA 200, 26 °C, 10–14 h)</button>
-                                    <button class="btn tiny" @onclick="() => SecondPreset(150)">fest / Lievito Madre (TA 150)</button>
-                                </div>
-                                <p class="small-text">
-                                    Versäuerung gesamt: <strong>@Fmt.P(_d.AcidificationPercent + _d.Second.AcidificationPercent)</strong>
-                                    (@Fmt.P(_d.AcidificationPercent) + @Fmt.P(_d.Second.AcidificationPercent)) – Richtwert @Names.Of(bt): @SourdoughGuide.RangeText(acid) %
-                                </p>
-                            }
-                        </div>
-                        <p class="hint">
-                            Bei Mischbroten den Weizenanteil eigens berücksichtigen (ADB): z. B. Weizensauerteig oder Poolish für den Weizen,
-                            Roggensauerteig für den Roggen. Der Roggensauer bringt herzhaftes Aroma und Frischhaltung, der Weizensauer macht mild und locker.
-                        </p>
                     }
                     else if (bt is BreadType.Roggenbrot or BreadType.Roggenmischbrot or BreadType.Mischbrot)
                     {
                         <p class="warnings">Bei diesem Roggenanteil braucht der Teig Säure – ohne Sauerteig wird die Krume klitschig.</p>
                     }
+
+                    <h3>Vorstufe für den Weizenanteil</h3>
+                    <div class="flavor">
+                        <p class="small-text @(wheatAdvice.Sensible ? "" : "muted")">
+                            @wheatAdvice.Text
+                            @if (wheatAdvice.Suggested is WheatPreKind sugg)
+                            {
+                                <span> Vorschlag der App: <strong>@WheatPreGuide.Name(sugg)</strong>.</span>
+                            }
+                        </p>
+                        <label class="check"><input type="checkbox" @bind="_d.Second.Use" @bind:after="SecondToggled" /> Vorstufe für den Weizenanteil führen</label>
+                        @if (_d.Second.Use)
+                        {
+                            <div class="segmented">
+                                @foreach (var wk in WheatPreGuide.Kinds)
+                                {
+                                    var kind = wk;
+                                    <button class="seg @(_d.Second.Kind == kind ? "on" : "")" @onclick="() => ChangeWheatPre(kind)">@WheatPreGuide.Name(kind)</button>
+                                }
+                            </div>
+                            <div class="form-grid">
+                                <label>Name <input @bind="_d.Second.Stage.Name" /></label>
+                                <label class="wide">Mehl
+                                    <IngredientSelect Value="_d.Second.Flour" ValueChanged="ing => _d.Second.Flour = ing" Only="MixFlours" Placeholder="– Weizen-/Dinkelmehl aus der Mischung wählen –" />
+                                </label>
+                                <label>Mehl (% vom Gesamtmehl) <input type="number" min="0" max="100" step="1" @bind="_d.Second.AcidificationPercent" />
+                                    @if (wheatAdvice.Range is ValueRange wr)
+                                    {
+                                        <span class="spec-range @(wr.Contains(_d.Second.AcidificationPercent) && _d.Second.AcidificationPercent <= wheatSharePct + 0.5 ? "" : "bad")">@SourdoughGuide.RangeText(wr) % (Erfahrungswert)</span>
+                                    }
+                                </label>
+                                @if (_d.Second.IsSour)
+                                {
+                                    <label>Anstellgut (% vom Mehl) <input type="number" min="0" max="100" step="1" @bind="_d.Second.StarterPercent" /></label>
+                                    <label>Anstellgut
+                                        <IngredientSelect Value="_d.Second.Starter ?? _d.Starter" ValueChanged="ing => _d.Second.Starter = ing" Kinds="StarterKinds" />
+                                    </label>
+                                }
+                                else
+                                {
+                                    <label>Hefe (% vom Mehl der Vorstufe) <input type="number" min="0" max="5" step="0.05" @bind="_d.Second.YeastPercent" /></label>
+                                }
+                                <label>TA <input type="number" min="100" max="300" step="5" @bind="_d.Second.Stage.Ta" /></label>
+                                <label>°C <input type="number" min="0" max="45" step="1" @bind="_d.Second.Stage.TemperatureC" /></label>
+                                <label>Std. <input type="number" min="0" max="72" step="0.5" @bind="_d.Second.Stage.Hours" @bind:after="() => _d.Second.Stage.HoursNote = string.Empty" /></label>
+                            </div>
+                            @if (_d.Second.IsSour)
+                            {
+                                <div class="actions">
+                                    <button class="btn tiny" @onclick="() => SecondPreset(200)">flüssig (TA 200, 26 °C, 10–14 h)</button>
+                                    <button class="btn tiny" @onclick="() => SecondPreset(150)">fest / Lievito Madre (TA 150)</button>
+                                </div>
+                            }
+                            else if (_d.Second.Kind == WheatPreKind.Poolish)
+                            {
+                                <div class="actions">
+                                    <button class="btn tiny" @onclick="PoolishHoursFromYeast">Std. aus der Hefemenge (@Fmt.N(Planning.PoolishHours(_d.Second.YeastPercent)) h)</button>
+                                </div>
+                            }
+                            <p class="hint">@WheatPreGuide.Hint(_d.Second)</p>
+                            <p class="small-text @(_d.Second.AcidificationPercent > wheatSharePct + 0.5 ? "warnings" : "muted")">
+                                Weizen-/Dinkelanteil der Mischung: @Fmt.P(Math.Round(wheatSharePct)) – mehr Mehl kann die Vorstufe nicht enthalten.
+                                Die Dosierung @(wheatAdvice.Range is ValueRange r2 ? SourdoughGuide.RangeText(r2) + " %" : "") ist ein Erfahrungswert, keine Fachquelle.
+                            </p>
+                            @if (_d.Second.IsSour && _d.UseSourdough)
+                            {
+                                <p class="small-text">
+                                    Versäuerung gesamt: <strong>@Fmt.P(_d.AcidificationPercent + _d.Second.AcidificationPercent)</strong>
+                                    (@Fmt.P(_d.AcidificationPercent) + @Fmt.P(_d.Second.AcidificationPercent)) – Richtwert @Names.Of(bt): @SourdoughGuide.RangeText(acid) %
+                                </p>
+                            }
+                        }
+                    </div>
 
                     <FlavorPanel Profile="profile" />
                     <p class="hint">
@@ -331,8 +372,12 @@ else
                 case 4:
                     <h2>5 · Vorteige &amp; Stücke</h2>
 
+                    <p class="hint">Poolish und Biga stehen jetzt in Schritt 4 unter „Vorstufe für den Weizenanteil“.</p>
+
+                    if (_d.UsePoolish)
+                    {
                     <section class="option">
-                        <label class="check"><input type="checkbox" @bind="_d.UsePoolish" /> <strong>Poolish</strong> (Weizenvorteig, TA 200)</label>
+                        <label class="check"><input type="checkbox" @bind="_d.UsePoolish" /> <strong>Poolish</strong> (ältere Einstellung – abschalten und in Schritt 4 neu anlegen)</label>
                         @if (_d.UsePoolish)
                         {
                             <div class="form-grid">
@@ -349,6 +394,7 @@ else
                             </p>
                         }
                     </section>
+                    }
 
                     <section class="option">
                         <label class="check"><input type="checkbox" @bind="_d.UseScald" /> <strong>Brühstück</strong> (Wasser zählt zur TA)</label>
@@ -590,6 +636,8 @@ else
             _existing = null;
             _d = NewDesign();
         }
+        // Ältere Rezepte: Poolish aus Schritt 5 wird zur Vorstufe für den Weizenanteil
+        WheatPreGuide.MigrateLegacyPoolish(_d);
         RecipeDesigner.ApplyPlanningDefaults(_d);
         // Ältere Rezepte ohne Stufenliste übernehmen
         if (_d.SourStages.Count == 0)
@@ -668,14 +716,31 @@ else
         _d.PreheatTemperatureC = _d.BakeProfile.Count > 0 ? _d.BakeProfile.Max(b => b.TemperatureC) : 250;
     }
 
+    /// <summary>Vorstufe eingeschaltet: Art und Menge nach dem Vorschlag für die Brotart.</summary>
     private void SecondToggled()
     {
         if (_d == null || !_d.Second.Use) return;
         if (_d.Second.Flour == null)
             _d.Second.Flour = _d.Flours.Select(f => f.Flour).FirstOrDefault(f => f.Grain is Grain.Weizen or Grain.Dinkel)?.Clone();
-        // Gesamtversäuerung ungefähr halten: ersten Sauerteig etwas zurücknehmen
-        if (_d.AcidificationPercent > _d.Second.AcidificationPercent)
+        var advice = WheatPreGuide.Advice(_d);
+        WheatPreGuide.ApplyKind(_d.Second, advice.Suggested ?? WheatPreKind.Poolish);
+        _d.Second.AcidificationPercent = WheatPreGuide.SuggestedPercent(advice, WheatPreGuide.WheatSharePercent(_d));
+        // Weizensauerteig: Gesamtversäuerung ungefähr halten – ersten Sauerteig etwas zurücknehmen
+        if (_d.Second.IsSour && _d.UseSourdough && _d.AcidificationPercent > _d.Second.AcidificationPercent)
             _d.AcidificationPercent = Math.Max(5, _d.AcidificationPercent - _d.Second.AcidificationPercent);
+    }
+
+    private void ChangeWheatPre(WheatPreKind kind)
+    {
+        if (_d == null || _d.Second.Kind == kind) return;
+        WheatPreGuide.ApplyKind(_d.Second, kind);
+    }
+
+    private void PoolishHoursFromYeast()
+    {
+        if (_d == null) return;
+        _d.Second.Stage.Hours = Planning.PoolishHours(_d.Second.YeastPercent);
+        _d.Second.Stage.HoursNote = string.Empty;
     }
 
     private void SecondPreset(double ta)
@@ -715,6 +780,7 @@ else
         if (_d.Leavening == Leavening.Hefe)
         {
             _d.UseSourdough = false;
+            if (_d.Second.IsSour) _d.Second.Use = false;   // Poolish/Biga dürfen bleiben
             if (_d.YeastPercent <= 0) _d.YeastPercent = 1.5;
         }
         else
